@@ -68,6 +68,11 @@ def _translate(exc):
         return Unavailable("the VeSync sign-in expired")
     if isinstance(exc, asyncio.TimeoutError) or "TimeoutError" in names:
         return Unavailable("VeSync did not answer in time")
+    # VeSync sometimes answers with a reply pyvesync cannot read, such as a device
+    # list with "result": null (24-Oct-2026). pyvesync's data classes come from
+    # mashumaro, which raises its own errors; that is VeSync's fault, not ours (1.0.1).
+    if any(k.__module__.split(".")[0] == "mashumaro" for k in type(exc).__mro__):
+        return Unavailable("VeSync sent a reply that could not be read")
     if "VeSyncError" in names or "ClientError" in names or isinstance(exc, OSError):
         return Unavailable(f"cannot reach VeSync ({type(exc).__name__}: {exc})")
     return None

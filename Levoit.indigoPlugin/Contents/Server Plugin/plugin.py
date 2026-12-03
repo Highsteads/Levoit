@@ -6,9 +6,10 @@
 #              with its air quality, PM2.5, fan, mode and filter, and actions
 #              for everything the VeSync app can set.
 # Author:      CliveS & Claude Opus 5.5
-# Date:        24-10-2026 13:30 BST
-# Version:     1.0.0
+# Date:        03-12-2026 09:05
+# Version:     1.0.1
 #
+# v1.0.1 (03-12-2026, Claude Opus 5.5): an unreadable VeSync reply is an outage, not a traceback.
 # v1.0.0 (24-10-2026, Claude Opus 5.5): first release.
 #
 # HOW IT IS BUILT

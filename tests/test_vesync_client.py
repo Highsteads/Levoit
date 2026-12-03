@@ -338,3 +338,26 @@ def test_real_error_classes_are_recognised_by_name():
     assert isinstance(vc._translate(errors.VeSyncServerError("x")), vc.Unavailable)
     aiohttp = pytest.importorskip("aiohttp")
     assert isinstance(vc._translate(aiohttp.ClientConnectionError("x")), vc.Unavailable)
+
+
+# 1.0.1: VeSync answered the device list with "result": null on 24-Oct-2026 and
+# pyvesync raised mashumaro's InvalidFieldValue, which fell through to the
+# plugin's catch-all as a red traceback. It is an outage like any other.
+def _mashumaro_error():
+    cls = type("InvalidFieldValue", (ValueError,), {"__module__": "mashumaro.exceptions"})
+    return cls('Field "result" of type InternalDeviceListResult in ResponseDeviceListModel '
+               'has invalid value None')
+
+
+def test_an_unreadable_reply_is_an_outage(client):
+    client.refresh()
+    manager().update_error = _mashumaro_error()
+    with pytest.raises(vc.Unavailable, match="could not be read"):
+        client.refresh()
+
+
+def test_a_plain_value_error_is_still_a_bug(client):
+    client.refresh()
+    manager().update_error = ValueError("bug")
+    with pytest.raises(ValueError):
+        client.refresh()

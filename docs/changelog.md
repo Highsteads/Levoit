@@ -7,6 +7,10 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 1.0.1 — 3 December 2026
+
+A reply from VeSync that cannot be read is now treated like any other moment when VeSync is out of reach. On 24 October VeSync answered once with an empty device list, and the Event Log showed a red error with a full traceback. Now the plugin simply tries again, and warns only if VeSync stays unreadable, as it does when VeSync cannot be reached.
+
 ## 1.0.0 — 24 October 2026
 
 First release.

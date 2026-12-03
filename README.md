@@ -2,7 +2,7 @@
 
 **Watch and control Levoit air purifiers from Indigo, through your VeSync account.**
 
-**Version:** 1.0.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2025.2 or later and a VeSync account
+**Version:** 1.0.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2025.2 or later and a VeSync account
 
 **[Read the full guide](https://highsteads.github.io/Levoit/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -39,6 +39,8 @@ It was written for the **Core 400S**. Any air purifier pyvesync supports should 
 The [full guide](https://highsteads.github.io/Levoit/) goes through each step, explains every reading and setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v1.0.1** — A reply from VeSync that cannot be read is now treated like any other moment when VeSync is out of reach. On 24 October VeSync answered once with an empty device list, and the Event Log showed a red error with a full traceback. Now the plugin simply tries again, and warns only if VeSync stays unreadable, as it does when VeSync cannot be reached.
 
 **v1.0.0** — First release.
 
