@@ -181,6 +181,27 @@ def test_a_mode_pyvesync_adds_later_is_offered_under_its_own_name():
     assert L.check_command("mode", "breeze", caps=later) == "breeze"
 
 
+def test_a_model_whose_map_has_no_automatic_settings_field_is_not_refused_them():
+    # A missing field means pyvesync does not say: any of the three usual
+    # settings is allowed, and the worker's pyvesync device checks again.
+    unknown = L.capabilities(SimpleNamespace(modes=["auto", "manual"], fan_levels=[1, 2, 3]), "Future 2")
+    assert unknown["autoPreferences"] is None
+    assert L.check_command("autoPreference", "quiet", caps=unknown) == "quiet"
+    assert [v for v, _ in L.auto_preference_menu(unknown)] == ["default", "efficient", "quiet"]
+    with pytest.raises(ValueError, match="must be default, efficient or quiet"):
+        L.check_command("autoPreference", "loud", caps=unknown)
+
+
+def test_a_model_whose_map_lists_no_automatic_settings_has_none():
+    # An empty list is pyvesync saying the model has none (the LV131S).
+    none = L.capabilities(SimpleNamespace(modes=["auto", "manual"], fan_levels=[1, 2, 3], auto_preferences=[]),
+                          "Future 3")
+    assert none["autoPreferences"] == ()
+    assert L.auto_preference_menu(none) == []
+    with pytest.raises(ValueError, match="the Future 3 has no settings for automatic mode"):
+        L.check_command("autoPreference", "quiet", caps=none)
+
+
 def test_capabilities_of_nothing_is_none():
     assert L.capabilities(None) is None
     assert L.capabilities(SimpleNamespace()) is None

@@ -836,6 +836,32 @@ class Plugin(indigo.PluginBase):
         items = L.auto_preference_menu(self._caps_for(targetId))
         return items or [(NO_PURIFIER, "- this purifier has no settings for automatic mode -")]
 
+    # A new action's dialog opens on its Actions.xml default, unless the chosen
+    # purifier does not have that value (the Core 200S has no automatic mode,
+    # the LV131S no automatic settings): then it opens on the first value the
+    # purifier has. A saved value is left alone, since saving checks it, and
+    # with no device chosen or a model pyvesync does not know, the XML
+    # default stands. The defaults here must match Actions.xml (a test checks).
+    ACTION_DEFAULTS = {"setFanSpeed": ("speed", "2", "fanSpeedMenu"),
+                       "setMode": ("mode", "auto", "modeMenu"),
+                       "setAutoPreference": ("preference", "default", "autoPreferenceMenu")}
+
+    def getActionConfigUiValues(self, pluginProps, typeId, devId):
+        values = indigo.Dict(pluginProps) if pluginProps else indigo.Dict()
+        errors = indigo.Dict()
+        if typeId not in self.ACTION_DEFAULTS:
+            return values, errors
+        field, default, menu = self.ACTION_DEFAULTS[typeId]
+        try:
+            if not str(values.get(field, "") or "").strip() and self._caps_for(devId):
+                offered = [v for v, _ in getattr(self, menu)(targetId=devId)]
+                if offered:
+                    values[field] = default if default in offered else offered[0]
+        except Exception as e:
+            self.logger.warning(f"Could not pick a starting value for the {field} menu ({e}); "
+                                "the dialog opens on its usual default.")
+        return values, errors
+
     ACTION_FIELDS = {"setSleepTimer": ("timer", "minutes"), "setFanSpeed": ("fanSpeed", "speed"),
                      "setMode": ("mode", "mode"), "setAutoPreference": ("autoPreference", "preference")}
 

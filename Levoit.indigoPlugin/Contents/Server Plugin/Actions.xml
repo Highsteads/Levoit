@@ -5,9 +5,15 @@
      The speed, mode and automatic-setting menus come from the chosen
      purifier's model (pyvesync's map of it), so each offers only what that
      model has: pet mode on a Vital 100S, turbo on an Everest Air, three
-     speeds on a Core 200S (1.0.2). Until the plugin has seen the purifier,
-     the mode menu lists every mode pyvesync knows, and the worker checks
-     against the purifier itself before sending. -->
+     speeds on a Core 200S (1.0.2). The model is taken from VeSync's last
+     listing of the purifier, else from the model saved on the device, so a
+     linked purifier's menus are its own from the start. Only with no device
+     chosen yet, or a model pyvesync does not know, do the menus list every
+     mode, speeds 1 to 4 and the three automatic settings; the worker then
+     checks against the purifier itself before sending. A new action opens on
+     the defaultValue below unless the purifier lacks it (the Core 200S has
+     no automatic mode), when it opens on the purifier's first value
+     (getActionConfigUiValues, whose ACTION_DEFAULTS must match these). -->
 <Actions>
     <Action id="setFanSpeed" deviceFilter="self.levoitPurifier">
         <Name>Set Fan Speed</Name>

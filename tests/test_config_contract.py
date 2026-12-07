@@ -111,6 +111,26 @@ def test_menu_defaults_are_offered_to_every_model_that_has_the_menu():
     assert defaults["preference"] in L.AUTO_PREFERENCES
 
 
+def test_the_dialog_starting_values_match_the_xml_defaults():
+    # getActionConfigUiValues opens a new action on the XML default where the
+    # purifier has it, so the plugin's copy of each default must agree.
+    tree = ast.parse(open(PLUGIN_PY, encoding="utf-8").read())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Plugin")
+    node = next(n for n in cls.body if isinstance(n, ast.Assign)
+                and any(getattr(t, "id", "") == "ACTION_DEFAULTS" for t in n.targets))
+    ours = ast.literal_eval(node.value)
+    methods = plugin_methods()
+    for action in xml("Actions.xml").iter("Action"):
+        type_id = action.get("id")
+        for field in action.iter("Field"):
+            lst = field.find("List")
+            if lst is not None and lst.get("class") == "self":
+                assert type_id in ours, f"{type_id} has a purifier menu but no starting value"
+                assert ours[type_id][:2] == (field.get("id"), field.get("defaultValue")), type_id
+                assert ours[type_id][2] == lst.get("method") and lst.get("method") in methods
+    assert set(ours) == {"setFanSpeed", "setMode", "setAutoPreference"}
+
+
 def test_device_actions_are_limited_to_purifiers():
     for action in xml("Actions.xml").iter("Action"):
         if action.get("id") != "refreshNow":

@@ -480,6 +480,49 @@ def test_saving_an_action_checks_it_against_the_model(env, type_id, props, field
         assert field in result[2] and result[2][field].endswith(".") and result[2][field][0].isupper()
 
 
+def test_stopping_a_device_forgets_its_model_lists(env):
+    tick(env)
+    assert env.dev.id in env.p.caps
+    env.p.deviceStopComm(env.dev)
+    assert env.dev.id not in env.p.caps
+
+
+def core_200s(env):
+    return env.ind.devices.add(FakeDevice(105, "Study Core 200S", props={"cid": "z", "address": "Core200S"}))
+
+
+def test_a_new_set_mode_action_opens_on_a_mode_the_purifier_has(env):
+    # The Core 200S has no automatic mode, so the dialog must not open on it.
+    values, errors = env.p.getActionConfigUiValues({}, "setMode", core_200s(env).id)
+    assert values["mode"] == "manual" and not errors
+    tick(env)   # the house's Core 400S, known once VeSync has listed it
+    values, _ = env.p.getActionConfigUiValues({}, "setMode", env.dev.id)
+    assert values["mode"] == "auto"
+
+
+def test_new_action_dialogs_open_on_values_the_purifier_has(env):
+    lv = env.ind.devices.add(FakeDevice(104, "Old LV", props={"cid": "y", "address": "LV-PUR131S"}))
+    values, _ = env.p.getActionConfigUiValues({}, "setAutoPreference", lv.id)
+    assert values["preference"] == "none"
+    tick(env)
+    values, _ = env.p.getActionConfigUiValues({}, "setAutoPreference", env.dev.id)
+    assert values["preference"] == "default"
+    values, _ = env.p.getActionConfigUiValues({}, "setFanSpeed", core_200s(env).id)
+    assert values["speed"] == "2"
+
+
+def test_a_saved_action_and_an_unknown_purifier_are_left_alone(env):
+    # A saved value is never changed behind the user's back: saving checks it.
+    values, _ = env.p.getActionConfigUiValues({"mode": "auto"}, "setMode", core_200s(env).id)
+    assert values["mode"] == "auto"
+    # No device chosen yet, or a model pyvesync does not know: the XML default stands.
+    for target in (0, env.ind.devices.add(FakeDevice(106, "Odd", props={"cid": "q", "address": "XYZ-1"})).id):
+        values, errors = env.p.getActionConfigUiValues({}, "setMode", target)
+        assert "mode" not in values and not errors
+    values, _ = env.p.getActionConfigUiValues({"minutes": "30"}, "setSleepTimer", env.dev.id)
+    assert values == {"minutes": "30"}
+
+
 def test_an_unproven_model_says_so_once_when_linked(env):
     spare = env.ind.devices.add(FakeDevice(102, "New Purifier", props={"cid": "none"}))
     client = tick(env)

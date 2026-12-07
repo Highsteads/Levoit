@@ -162,9 +162,10 @@ def capabilities(source, model=""):
     `source` is a pyvesync purifier or the PurifierMap entry for its model:
     both carry `modes`, `fan_levels` and `auto_preferences` (pyvesync 3.4.2
     and 3.6.0). Returns {"model", "modes", "fanLevels", "autoPreferences"};
-    the modes in a steady order (automatic first), and an empty
-    autoPreferences meaning the model has none (pyvesync's own
-    set_auto_preference refuses anything not in that list).
+    the modes in a steady order (automatic first). An empty autoPreferences
+    means the model has none (pyvesync's own set_auto_preference refuses
+    anything not in that list); None means pyvesync does not say, and the
+    usual three are allowed, as before 1.0.2.
     """
     if source is None:
         return None
@@ -179,7 +180,7 @@ def capabilities(source, model=""):
     modes = modes or []
     ordered = [m for m in MODES if m in modes] + sorted({m for m in modes if m not in MODES})
     return {"model": str(model or "").strip(), "modes": tuple(ordered), "fanLevels": tuple(levels),
-            "autoPreferences": tuple(prefs or ())}
+            "autoPreferences": None if prefs is None else tuple(prefs)}
 
 
 def is_proven(model):
