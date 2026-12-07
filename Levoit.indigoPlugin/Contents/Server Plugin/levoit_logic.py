@@ -238,9 +238,11 @@ CAPABILITY_STATES = ("supportedModes", "supportedFanLevels", "supportedAutoPrefe
 
 
 def capability_states(caps):
-    """A model's lists as device states: exactly what the action menus offer,
-    so for a model pyvesync does not know, the lists the plugin accepts
-    without one ("auto,manual,sleep,pet,turbo", "1,2,3,4", the three settings)."""
+    """A model's lists as device states: exactly what the action menus offer.
+    For a model pyvesync does not know, that is the fallback menus
+    ("auto,manual,sleep,pet,turbo", "1,2,3,4", the three settings); there
+    check_command still takes any whole-number speed from 1 up, and the
+    purifier itself refuses one it lacks."""
     return {"supportedModes": ",".join(v for v, _ in mode_menu(caps)),
             "supportedFanLevels": ",".join(v for v, _ in fan_speed_menu(caps)),
             "supportedAutoPreferences": ",".join(v for v, _ in auto_preference_menu(caps))}

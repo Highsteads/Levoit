@@ -18,7 +18,7 @@ Each purifier now gets its own modes and fan speeds.
 - Automatic-mode settings are checked against each model's own list, like the modes. Every model pyvesync knows has such a list; the LV-PUR131S has none, so it is refused them, as pyvesync itself would refuse them.
 - Each purifier device has three new states listing what its model has: supportedModes (for example `auto,manual,sleep,pet`), supportedFanLevels (`1,2,3`) and supportedAutoPreferences (`default,efficient,quiet`, or empty on a model with none). Other plugins can read them; Dashboards' Air page does, from 3.77.0. They are filled from the saved model as soon as the plugin starts, before VeSync first answers.
 - When a purifier of a model nobody has reported on is linked to a device, the Event Log says so once and asks for a report. Only the Core 400S is proven; the others are built from the documents.
-- Nothing changes for a Core 400S: it is offered exactly what it was before.
+- A Core 400S is offered exactly the modes, speeds and settings it was before, and gains the three new states.
 - Version 1.0.2 was never released; its changes are part of 1.1.0.
 
 ## 1.0.1 — 3 December 2026
