@@ -181,9 +181,11 @@ def test_a_mode_pyvesync_adds_later_is_offered_under_its_own_name():
     assert L.check_command("mode", "breeze", caps=later) == "breeze"
 
 
-def test_a_model_whose_map_has_no_automatic_settings_field_is_not_refused_them():
-    # A missing field means pyvesync does not say: any of the three usual
-    # settings is allowed, and the worker's pyvesync device checks again.
+def test_an_object_with_no_automatic_settings_attribute_is_not_refused_them():
+    # A guard case pyvesync does not produce: its PurifierMap fills a missing
+    # auto_preferences with an empty list and every device copies it. An
+    # object with no such attribute at all gets the usual three, and the
+    # worker's pyvesync device would check again.
     unknown = L.capabilities(SimpleNamespace(modes=["auto", "manual"], fan_levels=[1, 2, 3]), "Future 2")
     assert unknown["autoPreferences"] is None
     assert L.check_command("autoPreference", "quiet", caps=unknown) == "quiet"
@@ -192,8 +194,9 @@ def test_a_model_whose_map_has_no_automatic_settings_field_is_not_refused_them()
         L.check_command("autoPreference", "loud", caps=unknown)
 
 
-def test_a_model_whose_map_lists_no_automatic_settings_has_none():
-    # An empty list is pyvesync saying the model has none (the LV131S).
+def test_a_model_with_an_empty_automatic_settings_list_has_none():
+    # pyvesync's shape for a model with none: the LV-PUR131S map entry leaves
+    # auto_preferences out and the PurifierMap default fills an empty list.
     none = L.capabilities(SimpleNamespace(modes=["auto", "manual"], fan_levels=[1, 2, 3], auto_preferences=[]),
                           "Future 3")
     assert none["autoPreferences"] == ()

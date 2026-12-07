@@ -15,7 +15,7 @@ Each purifier now gets its own modes and fan speeds.
 - The plugin now takes each model's modes, fan speeds and automatic-mode settings from pyvesync's description of it, and checks every command against them. A command the model does not have is refused with a line in the Event Log naming what it does have, for example "the Core 400S has no pet mode (its modes are automatic, manual and sleep)".
 - The Set Fan Speed, Set Mode and Set Automatic Mode Setting menus list what the chosen purifier has. Saving one of those actions with a value its purifier does not have is refused in the dialog.
 - A new action opens on a value the chosen purifier has: a Set Mode action for a Core 200S, which has no automatic mode, opens on manual.
-- A model whose description in pyvesync does not say which automatic settings it has is still allowed the usual three (default, efficient and quiet), as before. Only a model listed with none, such as the LV-PUR131S, is refused them.
+- Automatic-mode settings are checked against each model's own list, like the modes. Every model pyvesync knows has such a list; the LV-PUR131S has none, so it is refused them, as pyvesync itself would refuse them.
 - When a purifier of a model nobody has reported on is linked to a device, the Event Log says so once and asks for a report. Only the Core 400S is proven; the others are built from the documents.
 - Nothing changes for a Core 400S: it is offered exactly what it was before.
 

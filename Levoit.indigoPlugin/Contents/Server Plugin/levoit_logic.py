@@ -162,10 +162,13 @@ def capabilities(source, model=""):
     `source` is a pyvesync purifier or the PurifierMap entry for its model:
     both carry `modes`, `fan_levels` and `auto_preferences` (pyvesync 3.4.2
     and 3.6.0). Returns {"model", "modes", "fanLevels", "autoPreferences"};
-    the modes in a steady order (automatic first). An empty autoPreferences
-    means the model has none (pyvesync's own set_auto_preference refuses
-    anything not in that list); None means pyvesync does not say, and the
-    usual three are allowed, as before 1.0.2.
+    the modes in a steady order (automatic first). autoPreferences is the
+    model's own list, checked like the modes: pyvesync's PurifierMap fills a
+    field a model leaves out with an empty list (device_map.py, 3.4.2), so a
+    model that does not say, such as the LV-PUR131S, has none, and pyvesync's
+    own set_auto_preference refuses anything not in the list. None comes only
+    from an object with no auto_preferences attribute at all, which pyvesync
+    does not produce; it is kept as a guard, and allows the usual three.
     """
     if source is None:
         return None
