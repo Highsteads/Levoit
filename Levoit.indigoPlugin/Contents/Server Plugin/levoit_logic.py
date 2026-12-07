@@ -7,7 +7,7 @@
 #              settings and credentials, and the words the log uses.
 # Author:      CliveS & Claude Opus 5.5
 # Date:        07-12-2026 23:30
-# Version:     1.0.2
+# Version:     1.1.0
 
 import os
 from datetime import datetime
@@ -17,7 +17,7 @@ from datetime import datetime
 # .fan_levels, .auto_preferences, copied onto every device it builds). The
 # plugin asks the model (capabilities() below) and checks every command against
 # that, so a Vital 100S can be put in pet mode and an Everest Air in turbo,
-# and a Core 200S is never offered a fourth speed (1.0.2). Before 1.0.2 these
+# and a Core 200S is never offered a fourth speed (1.1.0). Before 1.1.0 these
 # were fixed at the Core 400S's lists and refused everything else.
 #
 # What pyvesync calls a purifier mode (its PurifierModes, 3.4.2 and 3.6.0):
@@ -230,6 +230,20 @@ def auto_preference_menu(caps):
     if prefs is None:
         prefs = AUTO_PREFERENCES
     return [(p, AUTO_PREFERENCE_LABELS.get(p, p.capitalize())) for p in prefs]
+
+
+# The three String states other plugins read (Dashboards' Air page, 3.77.0):
+# each a comma list, and an empty supportedAutoPreferences means none (1.1.0).
+CAPABILITY_STATES = ("supportedModes", "supportedFanLevels", "supportedAutoPreferences")
+
+
+def capability_states(caps):
+    """A model's lists as device states: exactly what the action menus offer,
+    so for a model pyvesync does not know, the lists the plugin accepts
+    without one ("auto,manual,sleep,pet,turbo", "1,2,3,4", the three settings)."""
+    return {"supportedModes": ",".join(v for v, _ in mode_menu(caps)),
+            "supportedFanLevels": ",".join(v for v, _ in fan_speed_menu(caps)),
+            "supportedAutoPreferences": ",".join(v for v, _ in auto_preference_menu(caps))}
 
 
 def unproven_line(name, model):

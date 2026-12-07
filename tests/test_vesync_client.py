@@ -329,7 +329,7 @@ def test_real_core_400s_lists_are_the_ones_the_client_checks():
                     "autoPreferences": ("default", "efficient", "quiet")}
 
 
-# ── each model's own modes (1.0.2) ──
+# ── each model's own modes (1.1.0) ──
 # Device types are VeSync's, as listed in pyvesync's device map (3.4.2 and
 # 3.6.0); the devices are built by the real library, offline.
 

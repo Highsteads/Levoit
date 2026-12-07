@@ -94,6 +94,24 @@
                 <TriggerLabel>Connected to VeSync</TriggerLabel>
                 <ControlPageLabel>Connected to VeSync</ControlPageLabel>
             </State>
+            <!-- 1.1.0: the model's own lists, comma separated, for other
+                 plugins (Dashboards' Air page). An empty
+                 supportedAutoPreferences means the model has none. -->
+            <State id="supportedModes">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Modes It Has</TriggerLabel>
+                <ControlPageLabel>Modes It Has</ControlPageLabel>
+            </State>
+            <State id="supportedFanLevels">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Fan Speeds It Has</TriggerLabel>
+                <ControlPageLabel>Fan Speeds It Has</ControlPageLabel>
+            </State>
+            <State id="supportedAutoPreferences">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Automatic Mode Settings It Has</TriggerLabel>
+                <ControlPageLabel>Automatic Mode Settings It Has</ControlPageLabel>
+            </State>
             <State id="lastUpdate">
                 <ValueType>String</ValueType>
                 <TriggerLabel>Last Update</TriggerLabel>

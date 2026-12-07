@@ -200,8 +200,8 @@ def test_first_poll_writes_every_state_without_clearing_errors(env):
     s = env.dev.states
     assert (s["onOffState"], s["mode"], s["fanLevel"], s["pm25"], s["airQuality"]) == (True, "auto", 2, 4, 1)
     assert (s["airQualityText"], s["filterLife"], s["deviceOnline"]) == ("excellent", 87, True)
-    items, clear = env.dev.writes[0]
-    assert clear is False
+    assert all(clear is False for _, clear in env.dev.writes)    # the start write too
+    items, clear = env.dev.writes[-1]                               # writes[0] is the start's lists
     assert {i["key"]: i.get("uiValue") for i in items}["pm25"] == "4 ug/m3"
 
 
@@ -407,7 +407,7 @@ def test_a_bad_value_is_refused_where_it_was_made(env, method, props):
     assert any("nothing was sent" in m for m in messages(env, "ERROR"))
 
 
-# ── each model's own modes and speeds (1.0.2) ──
+# ── each model's own modes and speeds (1.1.0) ──
 # The purifiers are built by the real pyvesync from VeSync device types listed
 # in its device map (3.4.2 and 3.6.0). Only the Core 400S has been seen working;
 # the Vital and Everest Air are built from the documents.
@@ -521,6 +521,75 @@ def test_a_saved_action_and_an_unknown_purifier_are_left_alone(env):
         assert "mode" not in values and not errors
     values, _ = env.p.getActionConfigUiValues({"minutes": "30"}, "setSleepTimer", env.dev.id)
     assert values == {"minutes": "30"}
+
+
+# ── the list states (1.1.0) ──
+
+LIST_STATES = ("supportedModes", "supportedFanLevels", "supportedAutoPreferences")
+
+
+class StaleDevice(FakeDevice):
+    """The object Indigo handed to deviceStartComm: Woad keeps its old state
+    list, so after stateListOrDisplayStateIdChanged the plugin must write
+    through a fresh copy from indigo.devices."""
+
+    def updateStatesOnServer(self, items, clearErrorState=True):
+        raise AssertionError("wrote through the stale device object")
+
+
+def start(env, dev_id, props):
+    fresh = env.ind.devices.add(FakeDevice(dev_id, f"Purifier {dev_id}", props=props))
+    stale = StaleDevice(dev_id, fresh.name, props=props)
+    order = []
+    stale.stateListOrDisplayStateIdChanged = lambda: order.append("refreshed")
+    real_write = fresh.updateStatesOnServer
+    fresh.updateStatesOnServer = lambda items, clearErrorState=True: (order.append("written"),
+                                                                     real_write(items, clearErrorState))
+    env.p.deviceStartComm(stale)
+    return fresh, order
+
+
+def test_the_list_states_are_written_at_start_from_the_saved_model(env):
+    vital, order = start(env, 110, {"cid": "v", "address": "LAP-V102S-WEU"})
+    assert order[0] == "refreshed" and "written" in order
+    assert vital.states["supportedModes"] == "auto,manual,sleep,pet"
+    assert vital.states["supportedFanLevels"] == "1,2,3,4"
+    assert vital.states["supportedAutoPreferences"] == "default,efficient,quiet"
+    assert vital.writes[-1][1] is False                 # an "offline" error is never cleared
+
+
+def test_a_purifier_with_no_automatic_settings_publishes_an_empty_list_at_start(env):
+    lv, _ = start(env, 111, {"cid": "l", "address": "LV-PUR131S"})
+    assert lv.states["supportedAutoPreferences"] == "" and lv.states["supportedFanLevels"] == "1,2,3"
+
+
+def test_an_unknown_model_publishes_the_lists_the_plugin_accepts(env):
+    for dev_id, props in ((112, {"cid": "q", "address": "XYZ-1"}), (113, {"cid": "r"})):
+        odd, _ = start(env, dev_id, props)
+        assert odd.states["supportedModes"] == "auto,manual,sleep,pet,turbo"
+        assert odd.states["supportedFanLevels"] == "1,2,3,4"
+        assert odd.states["supportedAutoPreferences"] == "default,efficient,quiet"
+
+
+def test_each_poll_writes_the_lists_with_the_other_states_and_only_when_changed(env):
+    env.dev.states.clear()
+    env.dev.writes.clear()
+    tick(env)
+    first = {i["key"]: i["value"] for i in env.dev.writes[0][0]}
+    assert len(env.dev.writes) == 1 and "mode" in first
+    assert (first["supportedModes"], first["supportedFanLevels"]) == ("auto,manual,sleep", "1,2,3,4")
+    env.p._tick(5000.0)
+    assert not any(i["key"] in LIST_STATES for items, _ in env.dev.writes[1:] for i in items)
+
+
+def test_the_lists_change_when_vesync_lists_another_model(env):
+    client = tick(env)
+    assert env.dev.states["supportedModes"] == "auto,manual,sleep"
+    client.list = [real_purifier(list_entry={"cid": "vsaqTESTCID0001", "deviceName": "x",
+                                             "deviceType": "LAP-EL551S-WEU"}, status=False)]
+    env.p._tick(5000.0)
+    assert env.dev.states["supportedModes"] == "auto,manual,sleep,turbo"
+    assert env.dev.states["supportedFanLevels"] == "1,2,3"
 
 
 def test_an_unproven_model_says_so_once_when_linked(env):
@@ -824,7 +893,7 @@ def test_decoded_states_match_the_declared_ones():
     from conftest import SRC
     declared = {s.get("id") for s in ET.parse(f"{SRC}/Devices.xml").getroot().iter("State")}
     written = set(L.decode(real_purifier())) - {"onOffState"}      # onOffState is the relay's own
-    assert written == declared
+    assert written | set(L.CAPABILITY_STATES) == declared and not written & set(L.CAPABILITY_STATES)
 
 
 # ── switching back on after the power returns (CliveS, 24-10-2026: a Core 400S

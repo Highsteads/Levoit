@@ -21,6 +21,9 @@ Each purifier is one Indigo device of the model **Levoit Air Purifier**. It is a
 | **childLock** | True when the purifier's buttons are locked. |
 | **displayOn** | True when the purifier's display is lit. |
 | **autoPreference** | How hard automatic mode works: `default`, `efficient` or `quiet`, on the models that have the setting. |
+| **supportedModes** | The modes this purifier has, as a comma list: `auto,manual,sleep` on a Core 400S, `auto,manual,sleep,pet` on a Vital 100S. Other plugins, such as Dashboards' Air page, read it to offer the right choices. |
+| **supportedFanLevels** | The fan speeds it has, as `1,2,3,4` on a Core 400S or `1,2,3` on an Everest Air. |
+| **supportedAutoPreferences** | The automatic-mode settings it has, as `default,efficient,quiet`. Empty on a model with none, such as the LV-PUR131S. |
 | **deviceOnline** | True while VeSync can reach the purifier. When this is false the other readings are the last ones seen, not current ones. |
 | **lastUpdate** | When the plugin last read the purifier, as `2026-10-24 13:30:05`. |
 

@@ -7,10 +7,11 @@
 #              for everything the VeSync app can set.
 # Author:      CliveS & Claude Opus 5.5
 # Date:        07-12-2026 23:30
-# Version:     1.0.2
+# Version:     1.1.0
 #
-# v1.0.2 (07-12-2026, Claude Opus 5.5): each model's own modes, fan speeds and automatic settings,
-#         from pyvesync's map of the model (pet on the Vital 100S and 200S, turbo on the Everest Air).
+# v1.1.0 (07-12-2026, Claude Opus 5.5): each model's own modes, fan speeds and automatic settings,
+#         from pyvesync's map of the model (pet on the Vital 100S and 200S, turbo on the Everest Air),
+#         published as the device states supportedModes, supportedFanLevels and supportedAutoPreferences.
 # v1.0.1 (03-12-2026, Claude Opus 5.5): an unreadable VeSync reply is an outage, not a traceback.
 # v1.0.0 (24-10-2026, Claude Opus 5.5): first release.
 #
@@ -225,10 +226,15 @@ class Plugin(indigo.PluginBase):
     # ------------------------------------------------------------------
 
     def deviceStartComm(self, dev):
-        # Picks up states added to Devices.xml since the device was made.
+        # Picks up states added to Devices.xml since the device was made. The
+        # object handed in keeps its old state list (Woad, measured with Zappi
+        # 07-12-2026), so carry on with a fresh copy.
         dev.stateListOrDisplayStateIdChanged()
+        dev = indigo.devices[dev.id]
         self._keep_churn_out_of_sql_logger(dev)
         self._map_plug(dev)
+        # The model's lists, from the saved model, before VeSync first answers.
+        self._write(dev, L.capability_states(self._caps_for(dev)))
         self.next_poll = 0.0
 
     def deviceStopComm(self, dev):
@@ -640,7 +646,9 @@ class Plugin(indigo.PluginBase):
                                 f"status is behind; otherwise try again.")
         before = self.facts.get(dev.id)
         self.facts[dev.id] = facts
-        self._write(dev, facts)
+        # The model's lists go out in the same write as the readings (only
+        # when changed); other plugins read them, self.caps is ours alone.
+        self._write(dev, {**facts, **L.capability_states(self._caps_for(dev))})
         # Without a plug to watch, a power cut shows as the purifier dropping
         # off VeSync and coming back, off. A Wi-Fi blip looks the same, so it
         # is switched back on only if it was on when it dropped off.

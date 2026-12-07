@@ -102,8 +102,8 @@ def test_check_command_refuses(command, raw):
         L.check_command(command, raw)
 
 
-# ── each model's own modes and speeds (1.0.2) ──
-# Before 1.0.2 check_command refused every mode but auto, manual and sleep, and
+# ── each model's own modes and speeds (1.1.0) ──
+# Before 1.1.0 check_command refused every mode but auto, manual and sleep, and
 # every speed but 1 to 4, before the device was asked, so pet (Vital 100S and
 # 200S) and turbo (Everest Air) could never be sent. The lists below are copied
 # from pyvesync's own device map (src/pyvesync/device_map.py, PurifierMap
@@ -506,3 +506,43 @@ def test_plug_dropped_to_standby(was, now, dropped):
     before = {"states": {"powerWatts": was}}
     after = {"states": {"powerWatts": now}}
     assert L.plug_dropped_to_standby(before, after) is dropped
+
+
+# ── the three list states other plugins read (1.1.0) ──
+# Dashboards 3.77.0's Air page reads supportedModes, supportedFanLevels and
+# supportedAutoPreferences: comma lists, an empty preferences list meaning none.
+
+def test_list_states_for_the_house_core_400s():
+    assert L.capability_states(CORE_400S) == {"supportedModes": "auto,manual,sleep",
+                                              "supportedFanLevels": "1,2,3,4",
+                                              "supportedAutoPreferences": "default,efficient,quiet"}
+
+
+def test_list_states_for_models_built_from_the_documents():
+    assert L.capability_states(VITAL_100S)["supportedModes"] == "auto,manual,sleep,pet"
+    everest = L.capability_states(EVEREST_AIR)
+    assert everest["supportedModes"] == "auto,manual,sleep,turbo" and everest["supportedFanLevels"] == "1,2,3"
+    assert L.capability_states(CORE_200S)["supportedModes"] == "manual,sleep"
+
+
+def test_a_model_with_no_automatic_settings_publishes_an_empty_list():
+    assert L.capability_states(LV131S)["supportedAutoPreferences"] == ""
+
+
+def test_an_unknown_model_publishes_what_the_plugin_accepts_without_a_model():
+    assert L.capability_states(None) == {"supportedModes": "auto,manual,sleep,pet,turbo",
+                                         "supportedFanLevels": "1,2,3,4",
+                                         "supportedAutoPreferences": "default,efficient,quiet"}
+
+
+@pytest.mark.parametrize("entry", _purifier_maps(), ids=lambda e: e.model_name)
+def test_the_list_states_are_the_menus(entry):
+    model = L.capabilities(entry, entry.model_name)
+    states = L.capability_states(model)
+    assert set(states) == set(L.CAPABILITY_STATES)
+    for value in states.values():
+        assert " " not in value and value.isascii() and not value.startswith(",") and ",," not in value
+    assert states["supportedModes"].split(",") == [v for v, _ in L.mode_menu(model)]
+    assert states["supportedFanLevels"].split(",") == [v for v, _ in L.fan_speed_menu(model)]
+    prefs = states["supportedAutoPreferences"]
+    assert (prefs.split(",") if prefs else []) == [v for v, _ in L.auto_preference_menu(model)]

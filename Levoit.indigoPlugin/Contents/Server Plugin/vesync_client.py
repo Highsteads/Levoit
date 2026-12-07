@@ -7,7 +7,7 @@
 #              plugin's worker thread only. Nothing else may call it.
 # Author:      CliveS & Claude Opus 5.5
 # Date:        07-12-2026 23:30
-# Version:     1.0.2
+# Version:     1.1.0
 #
 # Checked against pyvesync 3.4.2 as installed (24-10-2026), not from memory:
 # VeSync(username, password, country_code=...); await login() -> bool, raising

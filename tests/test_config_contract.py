@@ -91,7 +91,7 @@ def list_method(root, field_id):
 
 
 def test_speed_mode_and_setting_menus_come_from_the_purifier_model():
-    # 1.0.2: fixed lists offered pet and turbo to nobody and speed 4 to a
+    # 1.1.0: fixed lists offered pet and turbo to nobody and speed 4 to a
     # three-speed purifier. Each menu now asks the plugin for the chosen
     # device's own list.
     actions = xml("Actions.xml")
