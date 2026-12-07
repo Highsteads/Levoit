@@ -71,7 +71,7 @@ def test_every_callback_exists():
     methods = plugin_methods()
     names = [e.text for name in ("Actions.xml", "MenuItems.xml", "PluginConfig.xml", "Devices.xml")
              for e in xml(name).iter("CallbackMethod")]
-    names += [e.get("method") for name in ("PluginConfig.xml", "Devices.xml")
+    names += [e.get("method") for name in ("PluginConfig.xml", "Devices.xml", "Actions.xml")
               for e in xml(name).iter("List") if e.get("method")]
     assert names
     for name in names:
@@ -80,11 +80,35 @@ def test_every_callback_exists():
 
 def test_action_choices_are_what_the_logic_accepts():
     actions = xml("Actions.xml")
-    assert options(actions, "speed") == {str(n) for n in L.FAN_LEVELS}
-    assert options(actions, "mode") == set(L.MODES)
-    assert options(actions, "preference") == set(L.AUTO_PREFERENCES)
     for value in options(actions, "value"):
         L.check_command("childLock", value, current=False)
+
+
+def list_method(root, field_id):
+    field = next(f for f in root.iter("Field") if f.get("id") == field_id)
+    lst = field.find("List")
+    return lst.get("class"), lst.get("method"), lst.get("dynamicReload"), list(lst.iter("Option"))
+
+
+def test_speed_mode_and_setting_menus_come_from_the_purifier_model():
+    # 1.0.2: fixed lists offered pet and turbo to nobody and speed 4 to a
+    # three-speed purifier. Each menu now asks the plugin for the chosen
+    # device's own list.
+    actions = xml("Actions.xml")
+    methods = plugin_methods()
+    for field_id, method in (("speed", "fanSpeedMenu"), ("mode", "modeMenu"),
+                             ("preference", "autoPreferenceMenu")):
+        cls, name, reload_, static = list_method(actions, field_id)
+        assert (cls, name, reload_, static) == ("self", method, "true", []), field_id
+        assert name in methods
+
+
+def test_menu_defaults_are_offered_to_every_model_that_has_the_menu():
+    actions = xml("Actions.xml")
+    defaults = {f.get("id"): f.get("defaultValue") for f in actions.iter("Field")}
+    assert defaults["speed"] in {v for v, _ in L.fan_speed_menu(None)}
+    assert defaults["mode"] in L.MODES
+    assert defaults["preference"] in L.AUTO_PREFERENCES
 
 
 def test_device_actions_are_limited_to_purifiers():

@@ -6,9 +6,11 @@
 #              with its air quality, PM2.5, fan, mode and filter, and actions
 #              for everything the VeSync app can set.
 # Author:      CliveS & Claude Opus 5.5
-# Date:        03-12-2026 09:05
-# Version:     1.0.1
+# Date:        07-12-2026 23:30
+# Version:     1.0.2
 #
+# v1.0.2 (07-12-2026, Claude Opus 5.5): each model's own modes, fan speeds and automatic settings,
+#         from pyvesync's map of the model (pet on the Vital 100S and 200S, turbo on the Everest Air).
 # v1.0.1 (03-12-2026, Claude Opus 5.5): an unreadable VeSync reply is an outage, not a traceback.
 # v1.0.0 (24-10-2026, Claude Opus 5.5): first release.
 #
@@ -99,6 +101,7 @@ class Plugin(indigo.PluginBase):
         self.restores = {}                 # dev.id -> {"next", "until", "why"}: switch it back on
         self.on_at_outage = {}             # dev.id -> was it on when it dropped off VeSync
         self.account = []                  # [(cid, name, model)] from the last refresh
+        self.caps = {}                     # dev.id -> what its model can do (levoit_logic.capabilities)
         self.next_poll = 0.0
         self.failures = 0
         self.auth_failed = False
@@ -230,6 +233,7 @@ class Plugin(indigo.PluginBase):
 
     def deviceStopComm(self, dev):
         self.facts.pop(dev.id, None)
+        self.caps.pop(dev.id, None)
         self.holds.pop(dev.id, None)
         self.last_sent.pop(dev.id, None)
         self.restores.pop(dev.id, None)
@@ -360,7 +364,17 @@ class Plugin(indigo.PluginBase):
             errors = indigo.Dict()
             errors["standbyWatts"] = "A number of watts, such as 2.5."
             return False, valuesDict, errors
+        old_cid = self._cid_of(indigo.devices[devId]) if devId in indigo.devices else ""
+        if cid != NO_PURIFIER and cid in known and cid != old_cid:
+            self._say_if_unproven(known[cid][0], known[cid][1])
         return True, valuesDict
+
+    def _say_if_unproven(self, name, device_type):
+        """One INFO line when a purifier of a model nobody has reported on is
+        linked: its modes and speeds come from pyvesync's description only."""
+        model = vc.model_name(device_type)
+        if not L.is_proven(model):
+            self.logger.info(L.unproven_line(name, model))
 
     def purifierMenu(self, filter="", valuesDict=None, typeId="", targetId=0):
         """The purifiers on the account, from the last check (never a live call)."""
@@ -546,6 +560,7 @@ class Plugin(indigo.PluginBase):
                 props["address"] = getattr(by_cid[cid], "device_type", "") or ""
                 dev.replacePluginPropsOnServer(props)
                 self.logger.info(f"{dev.name}: linked to \"{by_cid[cid].device_name}\" on the VeSync account.")
+                self._say_if_unproven(dev.name, props["address"])
                 # replacePluginPropsOnServer restarts the device; it is
                 # written at the next check.
                 continue
@@ -557,6 +572,9 @@ class Plugin(indigo.PluginBase):
                 self._mark_unreachable(dev, "not listed")
                 continue
             self.warned.discard(f"missing:{cid}")
+            caps = vc.device_capabilities(device)
+            if caps is not None:
+                self.caps[dev.id] = caps
             self._apply(dev, L.decode(device))
 
     def _poll_failed(self, now, e):
@@ -679,11 +697,30 @@ class Plugin(indigo.PluginBase):
         elif command == "display":
             current = dev.states.get("displayOn")
         try:
-            value = L.check_command(command, raw, current=L.as_bool(current))
+            value = L.check_command(command, raw, current=L.as_bool(current), caps=self._caps_for(dev))
         except ValueError as e:
             self.logger.error(f"{dev.name}: {e}; nothing was sent.")
             return
         self.commands.put((command, dev.id, value))
+
+    def _caps_for(self, dev_or_id):
+        """What this purifier's model can do: from the device VeSync last
+        listed, else from the model saved in its settings (pyvesync's map, no
+        network), else None, when any mode pyvesync knows passes here and the
+        worker checks again against the device before sending."""
+        dev_id = getattr(dev_or_id, "id", dev_or_id)
+        try:
+            dev_id = int(dev_id or 0)
+        except (TypeError, ValueError):
+            return None
+        if dev_id in self.caps:
+            return self.caps[dev_id]
+        try:
+            dev = dev_or_id if hasattr(dev_or_id, "pluginProps") else indigo.devices[dev_id]
+            model = str(dev.pluginProps.get("address", "") or "").strip()
+        except Exception:
+            return None
+        return vc.model_capabilities(model) if model else None
 
     def _run_commands(self):
         while True:
@@ -786,13 +823,31 @@ class Plugin(indigo.PluginBase):
     def actionRefresh(self, pluginAction, dev=None):
         self.next_poll = 0.0
 
+    # The action menus offer what the chosen purifier's model has. For an
+    # action, Indigo passes the device chosen in the action as targetId.
+
+    def modeMenu(self, filter="", valuesDict=None, typeId="", targetId=0):
+        return L.mode_menu(self._caps_for(targetId))
+
+    def fanSpeedMenu(self, filter="", valuesDict=None, typeId="", targetId=0):
+        return L.fan_speed_menu(self._caps_for(targetId))
+
+    def autoPreferenceMenu(self, filter="", valuesDict=None, typeId="", targetId=0):
+        items = L.auto_preference_menu(self._caps_for(targetId))
+        return items or [(NO_PURIFIER, "- this purifier has no settings for automatic mode -")]
+
+    ACTION_FIELDS = {"setSleepTimer": ("timer", "minutes"), "setFanSpeed": ("fanSpeed", "speed"),
+                     "setMode": ("mode", "mode"), "setAutoPreference": ("autoPreference", "preference")}
+
     def validateActionConfigUi(self, valuesDict, typeId, devId):
-        if typeId == "setSleepTimer":
+        if typeId in self.ACTION_FIELDS:
+            command, field = self.ACTION_FIELDS[typeId]
+            caps = None if command == "timer" else self._caps_for(devId)
             try:
-                L.check_command("timer", valuesDict.get("minutes"))
+                L.check_command(command, valuesDict.get(field), caps=caps)
             except ValueError as e:
                 errors = indigo.Dict()
-                errors["minutes"] = str(e)[:1].upper() + str(e)[1:] + "."
+                errors[field] = str(e)[:1].upper() + str(e)[1:] + "."
                 return False, valuesDict, errors
         return True, valuesDict
 

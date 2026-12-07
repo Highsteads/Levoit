@@ -51,7 +51,7 @@
             </State>
             <State id="fanLevel">
                 <ValueType>Integer</ValueType>
-                <TriggerLabel>Fan Speed (1-4)</TriggerLabel>
+                <TriggerLabel>Fan Speed</TriggerLabel>
                 <ControlPageLabel>Fan Speed</ControlPageLabel>
             </State>
             <State id="pm25">

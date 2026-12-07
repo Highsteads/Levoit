@@ -6,8 +6,8 @@
 #              ONE event loop and runs every call to completion on it, from the
 #              plugin's worker thread only. Nothing else may call it.
 # Author:      CliveS & Claude Opus 5.5
-# Date:        24-10-2026 13:30 BST
-# Version:     1.0.0
+# Date:        07-12-2026 23:30
+# Version:     1.0.2
 #
 # Checked against pyvesync 3.4.2 as installed (24-10-2026), not from memory:
 # VeSync(username, password, country_code=...); await login() -> bool, raising
@@ -19,6 +19,7 @@
 
 import asyncio
 
+import levoit_logic as L
 from levoit_logic import DEFAULT_COUNTRY
 
 CALL_TIMEOUT_SECONDS = 30
@@ -76,6 +77,40 @@ def _translate(exc):
     if "VeSyncError" in names or "ClientError" in names or isinstance(exc, OSError):
         return Unavailable(f"cannot reach VeSync ({type(exc).__name__}: {exc})")
     return None
+
+
+def model_entry(device_type):
+    """pyvesync's PurifierMap for a VeSync device type ('Core400S',
+    'LAP-V102S-WEU'), or None when pyvesync is missing or does not know it.
+    Pure data: no network, safe from any thread."""
+    text = str(device_type or "").strip()
+    if not text:
+        return None
+    try:
+        from pyvesync.device_map import get_purifier
+    except Exception:
+        return None
+    try:
+        return get_purifier(text)
+    except Exception:
+        return None
+
+
+def model_name(device_type):
+    """'Core 400S' for 'Core400S'; the device type itself if pyvesync does not know it."""
+    entry = model_entry(device_type)
+    return str(getattr(entry, "model_name", "") or "").strip() or str(device_type or "").strip()
+
+
+def model_capabilities(device_type):
+    """What a model can do (levoit_logic.capabilities), from its device type alone."""
+    entry = model_entry(device_type)
+    return L.capabilities(entry, model_name(device_type)) if entry is not None else None
+
+
+def device_capabilities(device):
+    """What a pyvesync purifier can do, from the lists pyvesync gave it."""
+    return L.capabilities(device, model_name(getattr(device, "device_type", "")))
 
 
 def _default_factory(username, password, country_code):
@@ -163,31 +198,25 @@ class VeSyncClient:
             return device
         return self._run(go)
 
-    @staticmethod
-    def _offered(device, attr):
-        try:
-            return {str(getattr(v, "value", v)).lower() for v in getattr(device, attr)}
-        except Exception:
-            return None
-
     async def _apply(self, device, command, value):
         state = device.state
+        if command in ("fanSpeed", "mode", "autoPreference"):
+            # The device's own lists, from pyvesync's map of its model: the
+            # last word before anything is sent, whatever the plugin checked.
+            caps = device_capabilities(device)
+            try:
+                value = L.check_command(command, value, caps=caps)
+            except ValueError as exc:
+                raise CommandRefused(str(exc)) from None
         if command == "power":
             return await device.toggle_switch(bool(value))
         if command == "fanSpeed":
-            levels = getattr(device, "fan_levels", None)
-            if levels and int(value) not in list(levels):
-                raise CommandRefused(f"this purifier's fan speeds are {', '.join(map(str, levels))}")
             return await device.set_fan_speed(int(value))
         if command == "mode":
-            offered = self._offered(device, "modes")
-            if offered and value not in offered:
-                raise CommandRefused(f"this purifier has no {value} mode")
+            # pyvesync's set_pet_mode and set_turbo_mode are set_mode("pet")
+            # and set_mode("turbo"); set_mode("manual") sets the fan speed.
             return await device.set_mode(value)
         if command == "autoPreference":
-            offered = self._offered(device, "auto_preferences")
-            if offered is not None and value not in offered:
-                raise CommandRefused(f"this purifier has no {value} setting for automatic mode")
             room = getattr(state, "auto_room_size", None) or 800
             return await device.set_auto_preference(value, room_size=int(room))
         if command == "childLock":

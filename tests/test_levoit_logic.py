@@ -93,13 +93,154 @@ def test_check_command_accepts(command, raw, current, expected):
 
 
 @pytest.mark.parametrize("command, raw", [
-    ("power", "maybe"), ("power", None), ("fanSpeed", "5"), ("fanSpeed", "0"), ("fanSpeed", "fast"),
-    ("fanSpeed", None), ("mode", "turbo"), ("mode", ""), ("autoPreference", "loud"),
-    ("timer", "-1"), ("timer", "1441"), ("timer", "soon"), ("nightlight", "on"),
+    ("power", "maybe"), ("power", None), ("fanSpeed", "0"), ("fanSpeed", "fast"), ("fanSpeed", "1.5"),
+    ("fanSpeed", "nan"), ("fanSpeed", "inf"), ("fanSpeed", None), ("mode", "party"), ("mode", ""),
+    ("autoPreference", "loud"), ("timer", "-1"), ("timer", "1441"), ("timer", "soon"), ("nightlight", "on"),
 ])
 def test_check_command_refuses(command, raw):
     with pytest.raises(ValueError):
         L.check_command(command, raw)
+
+
+# ── each model's own modes and speeds (1.0.2) ──
+# Before 1.0.2 check_command refused every mode but auto, manual and sleep, and
+# every speed but 1 to 4, before the device was asked, so pet (Vital 100S and
+# 200S) and turbo (Everest Air) could never be sent. The lists below are copied
+# from pyvesync's own device map (src/pyvesync/device_map.py, PurifierMap
+# entries; identical in 3.4.2 and 3.6.0, read 07-12-2026). The tests further
+# down build them from the library itself, so a new pyvesync is checked too.
+
+def caps(model, modes, levels, prefs=("default", "efficient", "quiet")):
+    return {"model": model, "modes": tuple(modes), "fanLevels": tuple(levels), "autoPreferences": tuple(prefs)}
+
+
+CORE_400S = caps("Core 400S", ("auto", "manual", "sleep"), (1, 2, 3, 4))
+CORE_200S = caps("Core 200S", ("manual", "sleep"), (1, 2, 3))
+VITAL_100S = caps("Vital 100S", ("auto", "manual", "sleep", "pet"), (1, 2, 3, 4))
+EVEREST_AIR = caps("Everest Air", ("auto", "manual", "sleep", "turbo"), (1, 2, 3))
+LV131S = caps("LV131S", ("auto", "manual", "sleep"), (1, 2, 3), prefs=())
+
+
+def test_pet_and_turbo_can_be_sent_to_the_models_that_have_them():
+    assert L.check_command("mode", "pet", caps=VITAL_100S) == "pet"
+    assert L.check_command("mode", "Turbo", caps=EVEREST_AIR) == "turbo"
+
+
+def test_without_a_model_every_mode_pyvesync_knows_passes():
+    for mode in ("auto", "manual", "sleep", "pet", "turbo"):
+        assert L.check_command("mode", mode) == mode
+    assert L.check_command("fanSpeed", "6") == 6        # the device itself checks before sending
+
+
+@pytest.mark.parametrize("model, command, value, words", [
+    (CORE_400S, "mode", "pet", "the Core 400S has no pet mode (its modes are automatic, manual and sleep)"),
+    (CORE_400S, "mode", "turbo", "the Core 400S has no turbo mode (its modes are automatic, manual and sleep)"),
+    (VITAL_100S, "mode", "turbo", "the Vital 100S has no turbo mode (its modes are automatic, manual, sleep and pet)"),
+    (CORE_200S, "mode", "auto", "the Core 200S has no automatic mode (its modes are manual and sleep)"),
+    (EVEREST_AIR, "fanSpeed", "4", "the Everest Air has no fan speed 4 (its speeds are 1, 2 and 3)"),
+    (CORE_400S, "fanSpeed", "5", "the Core 400S has no fan speed 5 (its speeds are 1, 2, 3 and 4)"),
+    (CORE_400S, "fanSpeed", "fast", "the fan speed must be 1, 2, 3 or 4"),
+    (LV131S, "autoPreference", "quiet", "the LV131S has no settings for automatic mode"),
+    (CORE_400S, "autoPreference", "loud", "the Core 400S has no loud setting for automatic mode (its settings "
+                                          "are default, efficient and quiet)"),
+    (caps("", ("auto",), (1,)), "mode", "sleep", "this purifier has no sleep mode (its modes are automatic)"),
+])
+def test_what_a_model_lacks_is_refused_in_words(model, command, value, words):
+    with pytest.raises(ValueError) as err:
+        L.check_command(command, value, caps=model)
+    assert str(err.value) == words
+    assert "|" not in words and "=" not in words and words.isascii()
+
+
+def test_the_core_400s_still_takes_everything_it_took_before():
+    for mode in ("auto", "manual", "sleep"):
+        assert L.check_command("mode", mode, caps=CORE_400S) == mode
+    for level in (1, 2, 3, 4):
+        assert L.check_command("fanSpeed", str(level), caps=CORE_400S) == level
+    for pref in ("default", "efficient", "quiet"):
+        assert L.check_command("autoPreference", pref, caps=CORE_400S) == pref
+
+
+def test_menus_offer_the_model_own_lists():
+    assert [v for v, _ in L.mode_menu(VITAL_100S)] == ["auto", "manual", "sleep", "pet"]
+    assert [v for v, _ in L.mode_menu(EVEREST_AIR)] == ["auto", "manual", "sleep", "turbo"]
+    assert [v for v, _ in L.mode_menu(None)] == ["auto", "manual", "sleep", "pet", "turbo"]
+    assert L.fan_speed_menu(EVEREST_AIR) == [("1", "1 (lowest)"), ("2", "2"), ("3", "3 (highest)")]
+    assert [v for v, _ in L.fan_speed_menu(None)] == ["1", "2", "3", "4"]
+    assert L.auto_preference_menu(LV131S) == []
+    assert [v for v, _ in L.auto_preference_menu(None)] == ["default", "efficient", "quiet"]
+    for value, _ in L.mode_menu(None) + L.fan_speed_menu(VITAL_100S) + L.auto_preference_menu(CORE_400S):
+        assert value and "," not in value and ";" not in value
+
+
+def test_a_mode_pyvesync_adds_later_is_offered_under_its_own_name():
+    later = L.capabilities(SimpleNamespace(modes=["auto", "breeze"], fan_levels=[1, 2], auto_preferences=[]),
+                           "Future 1")
+    assert later["modes"] == ("auto", "breeze")
+    assert L.mode_menu(later) == [("auto", "Automatic (follows the air quality)"), ("breeze", "Breeze")]
+    assert L.check_command("mode", "breeze", caps=later) == "breeze"
+
+
+def test_capabilities_of_nothing_is_none():
+    assert L.capabilities(None) is None
+    assert L.capabilities(SimpleNamespace()) is None
+
+
+def test_decode_reads_the_speed_against_the_device_own_speeds():
+    six = SimpleNamespace(fan_levels=[1, 2, 3, 4, 5, 6], state=SimpleNamespace(fan_level=6))
+    assert L.decode(six)["fanLevel"] == 6
+    three = SimpleNamespace(fan_levels=[1, 2, 3], state=SimpleNamespace(fan_level=4, fan_set_level=2))
+    assert L.decode(three)["fanLevel"] == 2
+
+
+def test_pet_and_turbo_have_words():
+    assert L.ui_value("mode", "pet") == "pet" and L.ui_value("mode", "turbo") == "turbo"
+    assert L.command_words("mode", "turbo") == "set to turbo mode"
+
+
+def test_only_the_core_400s_is_proven():
+    assert L.is_proven("Core 400S") and not L.is_proven("Vital 100S") and not L.is_proven("")
+    line = L.unproven_line("Lounge", "Vital 100S")
+    assert "Vital 100S" in line and "not yet proven" in line and line.isascii()
+
+
+# Every purifier pyvesync knows, read from the library actually installed (3.4.2
+# in the bundle, 3.6.0 in CI): each mode and speed it lists can be set, and the
+# menus offer exactly those.
+
+def _purifier_maps():
+    try:
+        from pyvesync.device_map import purifier_modules
+    except ImportError:
+        return []
+    return purifier_modules
+
+
+@pytest.mark.parametrize("entry", _purifier_maps(), ids=lambda e: e.model_name)
+def test_every_mode_and_speed_pyvesync_lists_can_be_set(entry):
+    model = L.capabilities(entry, entry.model_name)
+    library_modes = {str(m) for m in entry.modes}
+    assert set(model["modes"]) == library_modes
+    assert {v for v, _ in L.mode_menu(model)} == library_modes
+    for mode in library_modes:
+        assert L.check_command("mode", mode, caps=model) == mode
+    for level in entry.fan_levels:
+        assert L.check_command("fanSpeed", str(level), caps=model) == level
+    assert {v for v, _ in L.fan_speed_menu(model)} == {str(n) for n in entry.fan_levels}
+    for pref in entry.auto_preferences:
+        assert L.check_command("autoPreference", str(pref), caps=model) == str(pref)
+    for mode in {"auto", "manual", "sleep", "pet", "turbo"} - library_modes:
+        with pytest.raises(ValueError, match=f"has no {L.MODE_WORDS[mode]} mode"):
+            L.check_command("mode", mode, caps=model)
+
+
+def test_the_library_has_the_pet_and_turbo_models():
+    maps = _purifier_maps()
+    if not maps:
+        pytest.skip("pyvesync not installed")
+    by_name = {e.model_name: {str(m) for m in e.modes} for e in maps}
+    assert "pet" in by_name["Vital 100S"] and "pet" in by_name["Vital 200S"]
+    assert "turbo" in by_name["Everest Air"]
 
 
 def test_every_command_has_words():

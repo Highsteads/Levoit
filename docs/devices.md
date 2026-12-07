@@ -12,15 +12,15 @@ Each purifier is one Indigo device of the model **Levoit Air Purifier**. It is a
 | State | What it tells you |
 |---|---|
 | **onOffState** | Whether the purifier is running. |
-| **mode** | `auto` (follows the air quality), `manual` (keeps its fan speed) or `sleep` (quietest). `unknown` until VeSync has said. |
-| **fanLevel** | The fan speed, 1 (lowest) to 4 (highest). 0 when VeSync has not given one. |
+| **mode** | `auto` (follows the air quality), `manual` (keeps its fan speed), `sleep` (quietest), and on the models that have them `pet` (Vital 100S and 200S) or `turbo` (Everest Air). `unknown` until VeSync has said. |
+| **fanLevel** | The fan speed, from 1 (lowest) to the model's highest: 4 on a Core 400S, 3 on a Core 200S. 0 when VeSync has not given one. |
 | **pm25** | Fine particles in the air, in micrograms per cubic metre. Lower is better. |
 | **airQuality** | The purifier's own verdict as a number: 1 excellent, 2 good, 3 moderate, 4 poor, 0 unknown. |
 | **airQualityText** | The same verdict in words. |
 | **filterLife** | How much of the filter's life is left, as a percentage. |
 | **childLock** | True when the purifier's buttons are locked. |
 | **displayOn** | True when the purifier's display is lit. |
-| **autoPreference** | How hard automatic mode works: `default`, `efficient` or `quiet`. |
+| **autoPreference** | How hard automatic mode works: `default`, `efficient` or `quiet`, on the models that have the setting. |
 | **deviceOnline** | True while VeSync can reach the purifier. When this is false the other readings are the last ones seen, not current ones. |
 | **lastUpdate** | When the plugin last read the purifier, as `2026-10-24 13:30:05`. |
 

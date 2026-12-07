@@ -6,21 +6,43 @@
 #              purifier's state into Indigo states, checking commands,
 #              settings and credentials, and the words the log uses.
 # Author:      CliveS & Claude Opus 5.5
-# Date:        24-10-2026 13:30 BST
-# Version:     1.0.0
+# Date:        07-12-2026 23:30
+# Version:     1.0.2
 
 import os
 from datetime import datetime
 
-# Core 400S, from pyvesync 3.4.2's device map (VeSyncAirBypass). Other
-# purifiers on the same class share these; a purifier whose own lists differ
-# is checked against its own lists by vesync_client before anything is sent.
-MODES = ("auto", "manual", "sleep")
+# Each purifier model has its own modes, fan speeds and automatic-mode
+# settings, and pyvesync's device map holds them (PurifierMap.modes,
+# .fan_levels, .auto_preferences, copied onto every device it builds). The
+# plugin asks the model (capabilities() below) and checks every command against
+# that, so a Vital 100S can be put in pet mode and an Everest Air in turbo,
+# and a Core 200S is never offered a fourth speed (1.0.2). Before 1.0.2 these
+# were fixed at the Core 400S's lists and refused everything else.
+#
+# What pyvesync calls a purifier mode (its PurifierModes, 3.4.2 and 3.6.0):
+# the fallback when a device's model is not known yet, in the order shown.
+MODES = ("auto", "manual", "sleep", "pet", "turbo")
+# The Core 400S's own lists (pyvesync 3.4.2 and 3.6.0 device maps), used for
+# the speeds and settings when nothing better is known: the only model proven.
 FAN_LEVELS = (1, 2, 3, 4)
 AUTO_PREFERENCES = ("default", "efficient", "quiet")
 
-MODE_WORDS = {"auto": "automatic", "manual": "manual", "sleep": "sleep"}
+MODE_WORDS = {"auto": "automatic", "manual": "manual", "sleep": "sleep", "pet": "pet",
+              "turbo": "turbo"}
+# What the mode menus say. A mode pyvesync adds later shows under its own name.
+MODE_LABELS = {"auto": "Automatic (follows the air quality)",
+               "manual": "Manual (keeps its fan speed)",
+               "sleep": "Sleep (quietest)",
+               "pet": "Pet (Levoit's mode for homes with pets)",
+               "turbo": "Turbo (fastest)"}
 AUTO_PREFERENCE_WORDS = {"default": "default", "efficient": "efficient", "quiet": "quiet"}
+AUTO_PREFERENCE_LABELS = {"default": "Default", "efficient": "Efficient (cleans faster)",
+                          "quiet": "Quiet"}
+
+# Models seen working with this plugin on real hardware. Everything else is
+# built from pyvesync's description of the model and says so.
+PROVEN_MODELS = ("Core 400S",)
 
 # pyvesync's AirQualityLevel: 1 excellent .. 4 poor, -1 or None unknown.
 AIR_QUALITY_TEXT = {1: "excellent", 2: "good", 3: "moderate", 4: "poor"}
@@ -122,13 +144,110 @@ def as_bool(value, default=False):
     return default
 
 
+# ── what a model can do ─────────────────────────────────────────────────
+
+def _names(values):
+    """pyvesync's list of StrEnums or strings as lower-case strings, or None."""
+    if values is None:
+        return None
+    try:
+        return [str(getattr(v, "value", v)).strip().lower() for v in values if str(v).strip()]
+    except TypeError:
+        return None
+
+
+def capabilities(source, model=""):
+    """What one purifier model can do, as plain values, or None.
+
+    `source` is a pyvesync purifier or the PurifierMap entry for its model:
+    both carry `modes`, `fan_levels` and `auto_preferences` (pyvesync 3.4.2
+    and 3.6.0). Returns {"model", "modes", "fanLevels", "autoPreferences"};
+    the modes in a steady order (automatic first), and an empty
+    autoPreferences meaning the model has none (pyvesync's own
+    set_auto_preference refuses anything not in that list).
+    """
+    if source is None:
+        return None
+    modes = _names(getattr(source, "modes", None))
+    prefs = _names(getattr(source, "auto_preferences", None))
+    try:
+        levels = sorted({int(v) for v in getattr(source, "fan_levels", None) or []})
+    except (TypeError, ValueError):
+        levels = []
+    if not modes and not levels:
+        return None
+    modes = modes or []
+    ordered = [m for m in MODES if m in modes] + sorted({m for m in modes if m not in MODES})
+    return {"model": str(model or "").strip(), "modes": tuple(ordered), "fanLevels": tuple(levels),
+            "autoPreferences": tuple(prefs or ())}
+
+
+def is_proven(model):
+    return str(model or "").strip() in PROVEN_MODELS
+
+
+def _model_words(caps):
+    model = (caps or {}).get("model") or ""
+    return f"the {model}" if model else "this purifier"
+
+
+def join_words(items, last="and"):
+    """['a', 'b', 'c'] -> 'a, b and c'."""
+    items = [str(i) for i in items]
+    if not items:
+        return ""
+    if len(items) == 1:
+        return items[0]
+    return f"{', '.join(items[:-1])} {last} {items[-1]}"
+
+
+def mode_menu(caps):
+    """[(value, label)] for the Set Mode menu: the model's own modes, or every
+    mode pyvesync knows while the model is not known."""
+    modes = caps["modes"] if caps and caps.get("modes") else MODES
+    return [(m, MODE_LABELS.get(m, m.capitalize())) for m in modes]
+
+
+def fan_speed_menu(caps):
+    levels = list(caps["fanLevels"]) if caps and caps.get("fanLevels") else list(FAN_LEVELS)
+    out = []
+    for n in levels:
+        label = str(n)
+        if len(levels) > 1 and n == levels[0]:
+            label += " (lowest)"
+        elif len(levels) > 1 and n == levels[-1]:
+            label += " (highest)"
+        out.append((str(n), label))
+    return out
+
+
+def auto_preference_menu(caps):
+    prefs = caps.get("autoPreferences") if caps else None
+    if prefs is None:
+        prefs = AUTO_PREFERENCES
+    return [(p, AUTO_PREFERENCE_LABELS.get(p, p.capitalize())) for p in prefs]
+
+
+def unproven_line(name, model):
+    """The one INFO line for a purifier of a model nobody has reported on."""
+    what = f"the {model}" if model else "its model"
+    return (f"{name}: {what} has not been tried with this plugin yet. Its modes and speeds come from "
+            f"pyvesync's description of the model, so they are built from the documents, not yet proven. "
+            f"Please say how it behaves at github.com/Highsteads/Levoit/issues.")
+
+
 # ── commands ─────────────────────────────────────────────────────────────
 
-def check_command(command, value, current=None):
+def check_command(command, value, current=None, caps=None):
     """Normalise a command's value, or raise ValueError saying what is wrong.
 
     `current` is the purifier's present state for the yes/no commands, so
     "toggle" can be turned into a definite on or off before it is sent.
+    `caps` is what the purifier's model can do (capabilities()); with it, a
+    mode, speed or automatic setting the model lacks is refused, naming what
+    it does have. Without it (the model not known yet) any mode pyvesync knows
+    and any whole-number speed passes here, and vesync_client checks again
+    against the device itself before anything is sent.
     """
     if command not in COMMANDS:
         raise ValueError(f"unknown command {command!r}")
@@ -143,23 +262,46 @@ def check_command(command, value, current=None):
         if text in ("off", "false", "0", "no"):
             return False
         raise ValueError("needs on, off or toggle")
+    model = _model_words(caps)
     if command == "fanSpeed":
+        levels = caps["fanLevels"] if caps and caps.get("fanLevels") else None
         try:
-            level = int(float(str(value).strip()))
+            number = float(str(value).strip())
         except (TypeError, ValueError):
-            raise ValueError("the fan speed must be 1, 2, 3 or 4") from None
-        if level not in FAN_LEVELS:
-            raise ValueError("the fan speed must be 1, 2, 3 or 4")
+            number = None
+        if number is None or not number.is_integer() or number < 1:
+            if levels:
+                raise ValueError(f"the fan speed must be {join_words(levels, 'or')}") from None
+            raise ValueError("the fan speed must be a whole number, 1 or more") from None
+        level = int(number)
+        if levels and level not in levels:
+            raise ValueError(f"{model} has no fan speed {level} (its speeds are {join_words(levels)})")
         return level
     if command == "mode":
         mode = str(value or "").strip().lower()
-        if mode not in MODES:
-            raise ValueError("the mode must be auto, manual or sleep")
+        modes = caps["modes"] if caps and caps.get("modes") else None
+        if modes is None:
+            if mode not in MODES:
+                raise ValueError(f"the mode must be {join_words(MODES, 'or')}")
+            return mode
+        if mode not in modes:
+            what = f"no {MODE_WORDS.get(mode, mode)} mode" if mode else "no mode by that name"
+            raise ValueError(f"{model} has {what} (its modes are "
+                             f"{join_words([MODE_WORDS.get(m, m) for m in modes])})")
         return mode
     if command == "autoPreference":
         pref = str(value or "").strip().lower()
-        if pref not in AUTO_PREFERENCES:
-            raise ValueError("the automatic setting must be default, efficient or quiet")
+        prefs = caps.get("autoPreferences") if caps else None
+        if prefs is None:
+            prefs = AUTO_PREFERENCES
+            if pref not in prefs:
+                raise ValueError(f"the automatic setting must be {join_words(prefs, 'or')}")
+            return pref
+        if not prefs:
+            raise ValueError(f"{model} has no settings for automatic mode")
+        if pref not in prefs:
+            raise ValueError(f"{model} has no {pref or 'such'} setting for automatic mode (its settings are "
+                             f"{join_words([AUTO_PREFERENCE_WORDS.get(p, p) for p in prefs])})")
         return pref
     if command == "timer":
         try:
@@ -393,15 +535,21 @@ def decode(device, now=None):
     state = device.state
     online = _text(getattr(state, "connection_status", None)) == "online"
     level, words = air_quality(getattr(state, "air_quality_level", None))
+    # The model's own speeds (a Core 200S has three); the Core 400S's if the
+    # device does not say.
+    try:
+        levels = {int(v) for v in getattr(device, "fan_levels", None) or []} or set(FAN_LEVELS)
+    except (TypeError, ValueError):
+        levels = set(FAN_LEVELS)
     fan = _int(getattr(state, "fan_level", 0))
-    if fan not in FAN_LEVELS:
+    if fan not in levels:
         fan = _int(getattr(state, "fan_set_level", 0))
     display = getattr(state, "display_status", None)
     stamp = (now or datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
     return {
         "onOffState":     _text(getattr(state, "device_status", None)) in ("on", "running"),
         "mode":           _text(getattr(state, "mode", None)) or "unknown",
-        "fanLevel":       fan if fan in FAN_LEVELS else 0,
+        "fanLevel":       fan if fan in levels else 0,
         "pm25":           _int(getattr(state, "pm25", 0)),
         "airQuality":     level,
         "airQualityText": words,

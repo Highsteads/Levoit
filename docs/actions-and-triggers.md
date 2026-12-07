@@ -15,16 +15,18 @@ Choose **Levoit Purifier** in an action's type menu, then one of these:
 
 | Action | What it does |
 |---|---|
-| **Set Fan Speed** | Sets speed 1 to 4. This also switches the purifier on and puts it in manual mode. |
-| **Set Mode** | Automatic, manual or sleep. |
-| **Set Automatic Mode Setting** | Default, efficient or quiet. The room size held in the Levoit app is kept. |
+| **Set Fan Speed** | Sets one of the purifier's own speeds: 1 to 4 on a Core 400S, 1 to 3 on a Core 200S or Everest Air. This also switches the purifier on and puts it in manual mode. |
+| **Set Mode** | One of the purifier's own modes: automatic, manual and sleep on most, plus pet on a Vital 100S or 200S and turbo on an Everest Air. A Core 200S has manual and sleep only. |
+| **Set Automatic Mode Setting** | Default, efficient or quiet, on the models that have them (the LV-PUR131S and LV-RH131S have none). The room size held in the Levoit app is kept. |
 | **Set Child Lock** | On, off or toggle. |
 | **Set Display** | On, off or toggle. |
 | **Set Switch-Off Timer** | The purifier switches itself off after this many minutes. 0 clears a timer already set. |
 | **Reset Filter Life** | Sets the filter life back to 100%. Only after fitting a new filter. |
 | **Refresh All Purifiers Now** | Reads every purifier straight away instead of waiting for the next check. |
 
-Every action is checked before it is sent. A value the purifier cannot take, such as a fan speed of 5, is refused with a line in the Event Log saying so, and nothing is sent.
+The speed, mode and setting menus list what the chosen purifier has, taken from pyvesync's description of its model; the table of models is in the [README](https://github.com/Highsteads/Levoit#which-purifiers-it-works-with). Choose the device first, then the value; if you change the device afterwards and the menu still shows the old purifier's list, close the action and open it again. Saving checks the value against the chosen purifier either way. Until the plugin has seen the purifier on VeSync (just after it starts, before the first check), the mode menu lists every mode pyvesync knows.
+
+Every action is checked before it is sent. A value the purifier does not have, such as pet mode on a Core 400S or speed 4 on an Everest Air, is refused with a line in the Event Log naming what it does have, and nothing is sent. Saving such an action is refused in the dialog too.
 
 Once VeSync accepts a command the device shows it straight away. VeSync's own status can take a few minutes to catch up, and the device keeps showing what you asked for in the meantime; see [How it works](how-it-works.md). If VeSync refuses, the Event Log says what could not be done and why, and the states stay as they were.
 

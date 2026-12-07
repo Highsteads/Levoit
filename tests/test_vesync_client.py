@@ -323,11 +323,52 @@ def test_real_manager_calls_exist_and_are_coroutines():
     assert list(params)[:3] == ["username", "password", "country_code"]
 
 
-def test_real_device_offers_the_lists_the_client_checks():
-    device = real_purifier()
-    assert vc.VeSyncClient._offered(device, "modes") == {"auto", "manual", "sleep"}
-    assert vc.VeSyncClient._offered(device, "auto_preferences") == {"default", "efficient", "quiet"}
-    assert list(device.fan_levels) == [1, 2, 3, 4]
+def test_real_core_400s_lists_are_the_ones_the_client_checks():
+    caps = vc.device_capabilities(real_purifier())
+    assert caps == {"model": "Core 400S", "modes": ("auto", "manual", "sleep"), "fanLevels": (1, 2, 3, 4),
+                    "autoPreferences": ("default", "efficient", "quiet")}
+
+
+# ── each model's own modes (1.0.2) ──
+# Device types are VeSync's, as listed in pyvesync's device map (3.4.2 and
+# 3.6.0); the devices are built by the real library, offline.
+
+@pytest.mark.parametrize("device_type, model, extra", [
+    ("LAP-V102S-WEU", "Vital 100S", "pet"),
+    ("LAP-V201S-WEU", "Vital 200S", "pet"),
+    ("LAP-EL551S-WEU", "Everest Air", "turbo"),
+])
+def test_real_pet_and_turbo_models_offer_their_extra_mode(device_type, model, extra):
+    device = real_purifier(list_entry={"deviceType": device_type}, status=False)
+    caps = vc.device_capabilities(device)
+    assert caps["model"] == model and extra in caps["modes"]
+    assert vc.model_capabilities(device_type) == caps
+
+
+def test_a_model_is_known_from_its_device_type_alone():
+    pytest.importorskip("pyvesync")
+    assert vc.model_name("Core400S") == "Core 400S"
+    assert vc.model_capabilities("Core200S")["modes"] == ("manual", "sleep")
+    assert vc.model_capabilities("LV-PUR131S")["autoPreferences"] == ()
+    assert vc.model_capabilities("NotAPurifier") is None and vc.model_name("NotAPurifier") == "NotAPurifier"
+    assert vc.model_capabilities("") is None
+
+
+def test_pet_mode_is_sent_to_a_model_that_has_it(client):
+    client.refresh()
+    dev = manager().devices.air_purifiers[0]
+    dev.device_type, dev.modes = "LAP-V102S-WEU", ["sleep", "manual", "auto", "pet"]
+    client.send("cid1", "mode", "pet")
+    assert dev.calls == [("set_mode", ("pet",), {})]
+
+
+def test_turbo_is_refused_in_words_by_a_model_without_it(client):
+    client.refresh()
+    dev = manager().devices.air_purifiers[0]
+    with pytest.raises(vc.CommandRefused, match=r"the Core 400S has no turbo mode \(its modes are automatic, "
+                                                  r"manual and sleep\)"):
+        client.send("cid1", "mode", "turbo")
+    assert dev.calls == []
 
 
 def test_real_error_classes_are_recognised_by_name():

@@ -9,7 +9,7 @@ This plugin brings Levoit air purifiers into [Indigo](https://www.indigodomo.com
 
 Everything goes through VeSync's own servers, the same way the Levoit app does, so the Mac that runs Indigo needs to reach the internet and each purifier needs to be on Wi-Fi and showing in the app.
 
-It was written for the Core 400S.
+It was written for the Core 400S, which is proven on a real house. The other Levoit purifiers pyvesync knows (Core 200S, 300S and 600S, Vital 100S and 200S, Everest Air, Sprout Air and the LV131S models) each get their own modes and fan speeds, built from the documents and not yet proven; the [README](https://github.com/Highsteads/Levoit#which-purifiers-it-works-with) lists them.
 
 ## What it does for you
 

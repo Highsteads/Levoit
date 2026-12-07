@@ -407,6 +407,107 @@ def test_a_bad_value_is_refused_where_it_was_made(env, method, props):
     assert any("nothing was sent" in m for m in messages(env, "ERROR"))
 
 
+# ── each model's own modes and speeds (1.0.2) ──
+# The purifiers are built by the real pyvesync from VeSync device types listed
+# in its device map (3.4.2 and 3.6.0). Only the Core 400S has been seen working;
+# the Vital and Everest Air are built from the documents.
+
+def vital(cid="vsaqVITAL", name="Lounge Vital"):
+    return real_purifier(list_entry={"cid": cid, "deviceName": name, "deviceType": "LAP-V102S-WEU"},
+                         status=False)
+
+
+def test_pet_mode_reaches_a_vital_100s(env):
+    client = tick(env)
+    client.list = [vital(cid="vsaqTESTCID0001")]
+    env.p._tick(5000.0)
+    env.p.actionSetMode(types.SimpleNamespace(props={"mode": "pet"}), env.dev)
+    env.p._tick(5001.0)
+    assert client.sent == [("vsaqTESTCID0001", "mode", "pet")]
+    assert "Bedroom Purifier: set to pet mode." in messages(env, "INFO")
+
+
+def test_pet_mode_is_refused_in_words_by_the_house_core_400s(env):
+    client = tick(env)
+    env.p.actionSetMode(types.SimpleNamespace(props={"mode": "pet"}), env.dev)
+    env.p._tick(1001.0)
+    assert client.sent == []
+    assert ("Bedroom Purifier: the Core 400S has no pet mode (its modes are automatic, manual and sleep); "
+            "nothing was sent.") in messages(env, "ERROR")
+
+
+def test_before_any_check_any_mode_pyvesync_knows_is_passed_to_the_worker(env):
+    # The worker's client checks against the device itself before sending.
+    env.p.actionSetMode(types.SimpleNamespace(props={"mode": "turbo"}), env.dev)
+    assert env.p.commands.get_nowait() == ("mode", env.dev.id, "turbo")
+
+
+def test_menus_offer_the_house_core_400s_its_own_lists(env):
+    # The house's purifier: device 362055828, address "Core400S" (read live 07-12-2026).
+    tick(env)
+    assert [v for v, _ in env.p.modeMenu(targetId=env.dev.id)] == ["auto", "manual", "sleep"]
+    assert [v for v, _ in env.p.fanSpeedMenu(targetId=env.dev.id)] == ["1", "2", "3", "4"]
+    assert [v for v, _ in env.p.autoPreferenceMenu(targetId=env.dev.id)] == ["default", "efficient", "quiet"]
+
+
+def test_menus_use_the_saved_model_before_the_first_check(env):
+    everest = env.ind.devices.add(FakeDevice(103, "Hall Everest", props={"cid": "x", "address": "LAP-EL551S-WEU"}))
+    assert [v for v, _ in env.p.modeMenu(targetId=everest.id)] == ["auto", "manual", "sleep", "turbo"]
+    assert [v for v, _ in env.p.fanSpeedMenu(targetId=everest.id)] == ["1", "2", "3"]
+    lv = env.ind.devices.add(FakeDevice(104, "Old LV", props={"cid": "y", "address": "LV-PUR131S"}))
+    assert env.p.autoPreferenceMenu(targetId=lv.id) == [
+        ("none", "- this purifier has no settings for automatic mode -")]
+
+
+def test_menus_list_everything_for_a_new_action_with_no_device_yet(env):
+    assert [v for v, _ in env.p.modeMenu(targetId=0)] == ["auto", "manual", "sleep", "pet", "turbo"]
+    assert [v for v, _ in env.p.fanSpeedMenu(targetId=0)] == ["1", "2", "3", "4"]
+
+
+@pytest.mark.parametrize("type_id, props, field, ok", [
+    ("setMode", {"mode": "pet"}, "mode", False),
+    ("setMode", {"mode": "sleep"}, "mode", True),
+    ("setFanSpeed", {"speed": "5"}, "speed", False),
+    ("setFanSpeed", {"speed": "4"}, "speed", True),
+    ("setAutoPreference", {"preference": "quiet"}, "preference", True),
+    ("setSleepTimer", {"minutes": "lots"}, "minutes", False),
+])
+def test_saving_an_action_checks_it_against_the_model(env, type_id, props, field, ok):
+    tick(env)
+    result = env.p.validateActionConfigUi(dict(props), type_id, env.dev.id)
+    assert result[0] is ok
+    if not ok:
+        assert field in result[2] and result[2][field].endswith(".") and result[2][field][0].isupper()
+
+
+def test_an_unproven_model_says_so_once_when_linked(env):
+    spare = env.ind.devices.add(FakeDevice(102, "New Purifier", props={"cid": "none"}))
+    client = tick(env)
+    client.list.append(vital())
+    env.p._tick(5000.0)
+    env.p._tick(9000.0)
+    lines = [m for m in messages(env, "INFO") if "not yet proven" in m]
+    assert len(lines) == 1 and lines[0].startswith("New Purifier: the Vital 100S has not been tried")
+    assert spare.pluginProps["address"] == "LAP-V102S-WEU"
+
+
+def test_choosing_an_unproven_model_in_the_dialog_says_so(env):
+    client = tick(env)
+    client.list.append(vital())
+    env.p._tick(5000.0)
+    ok = env.p.validateDeviceConfigUi({"cid": "vsaqVITAL", "standbyWatts": "2.5"}, "levoitPurifier", 0)
+    assert ok[0] is True
+    assert any(m.startswith('Lounge Vital: the Vital 100S has not been tried') for m in messages(env, "INFO"))
+    env.p.validateDeviceConfigUi({"cid": "vsaqTESTCID0001", "standbyWatts": "2.5"}, "levoitPurifier", 0)
+    assert not any("Core 400S has not been tried" in m for m in messages(env))
+
+
+def test_the_house_core_400s_is_not_called_unproven(env):
+    tick(env)
+    env.p.validateDeviceConfigUi({"cid": "vsaqTESTCID0001", "standbyWatts": "2.5"}, "levoitPurifier", 0)
+    assert not any("not yet proven" in m for m in messages(env))
+
+
 @pytest.mark.parametrize("act, value", [(1, True), (2, False), (3, False)])
 def test_the_on_off_buttons(env, act, value):
     client = tick(env)

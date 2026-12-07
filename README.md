@@ -2,7 +2,7 @@
 
 **Watch and control Levoit air purifiers from Indigo, through your VeSync account.**
 
-**Version:** 1.0.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2025.2 or later and a VeSync account
+**Version:** 1.0.2 | **Author:** CliveS & Claude | **Needs:** Indigo 2025.2 or later and a VeSync account
 
 **[Read the full guide](https://highsteads.github.io/Levoit/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -14,7 +14,7 @@ This plugin lets [Indigo](https://www.indigodomo.com) show and control Levoit ai
 
 - **Shows each purifier as an Indigo device** — on or off, PM2.5, air quality, fan speed, mode and how much life the filter has left.
 - **Switches it on and off** like any other Indigo device, from schedules, triggers, control pages and Dashboards.
-- **Sets everything the Levoit app sets** — fan speed, mode, the automatic-mode setting, child lock, display, a switch-off timer, and resetting the filter after you fit a new one.
+- **Sets everything the Levoit app sets** — fan speed, mode (including pet mode on the Vital 100S and 200S and turbo on the Everest Air), the automatic-mode setting, child lock, display, a switch-off timer, and resetting the filter after you fit a new one.
 - **Checks every minute** (you can choose how often, down to 30 seconds). A command shows in Indigo at once and is held there while VeSync's own status catches up, which can take a few minutes.
 - **Tells you in the Event Log** when a purifier drops off VeSync, and when its filter needs changing.
 
@@ -22,7 +22,20 @@ It is built on [pyvesync](https://github.com/webdjoe/pyvesync), which Indigo ins
 
 ## Which purifiers it works with
 
-It was written for the **Core 400S**. Any air purifier pyvesync supports should appear and switch on and off, and the actions check each purifier's own fan speeds, modes and settings before sending anything, so a command a model cannot take is refused with the reason rather than sent.
+Each model has its own modes, fan speeds and automatic-mode settings, and the plugin takes them from pyvesync's description of that model. The action menus list only what the chosen purifier has, and a command it does not have is refused with a line in the Event Log naming what it does have, so nothing is sent.
+
+| Model | Modes | Fan speeds | Status |
+|---|---|---|---|
+| Core 400S | automatic, manual, sleep | 1 to 4 | Proven here |
+| Core 200S | manual, sleep | 1 to 3 | Built from the documents, not yet proven |
+| Core 300S | automatic, manual, sleep | 1 to 3 | Built from the documents, not yet proven |
+| Core 600S | automatic, manual, sleep | 1 to 4 | Built from the documents, not yet proven |
+| Vital 100S, Vital 200S | automatic, manual, sleep, pet | 1 to 4 | Built from the documents, not yet proven |
+| Everest Air | automatic, manual, sleep, turbo | 1 to 3 | Built from the documents, not yet proven |
+| Sprout Air | automatic, manual, sleep | 1 to 3 | Built from the documents, not yet proven |
+| LV-PUR131S, LV-RH131S | automatic, manual, sleep (no automatic-mode settings) | 1 to 3 | Built from the documents, not yet proven |
+
+The lists come from pyvesync 3.4.2 and 3.6.0, which agree on every model above. pyvesync 3.6 also knows the Vital Pet, Vital Pet Pro, Core 300S MaxAQ and Eleva 500X; a new install gets the newest 3.x, and those models then appear with their own lists, also built from the documents and not yet proven. When you add a purifier of a model nobody has reported on, the Event Log says so once. If you have one, please say how it behaves in the [issues](https://github.com/Highsteads/Levoit/issues).
 
 ## Installing
 
@@ -39,6 +52,8 @@ It was written for the **Core 400S**. Any air purifier pyvesync supports should 
 The [full guide](https://highsteads.github.io/Levoit/) goes through each step, explains every reading and setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v1.0.2** — Each purifier now gets its own modes and fan speeds. Before, the plugin refused every mode but automatic, manual and sleep before it asked the purifier, so pet mode on a Vital 100S or 200S and turbo on an Everest Air could never be set, and every purifier was offered four speeds. The Set Fan Speed, Set Mode and Set Automatic Mode Setting menus now list what the chosen purifier has, taken from pyvesync's description of its model, and anything else is refused with the reason. Nothing changes for a Core 400S.
 
 **v1.0.1** — A reply from VeSync that cannot be read is now treated like any other moment when VeSync is out of reach. On 24 October VeSync answered once with an empty device list, and the Event Log showed a red error with a full traceback. Now the plugin simply tries again, and warns only if VeSync stays unreadable, as it does when VeSync cannot be reached.
 
