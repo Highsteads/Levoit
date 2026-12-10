@@ -32,6 +32,7 @@ Each purifier is one Indigo device of the model **Levoit Air Purifier**. It is a
 The device shows an error in red, and `deviceOnline` turns false:
 
 - **offline** — VeSync says the purifier is not connected (switched off at the wall, or off Wi-Fi), or the plugin has not been able to reach VeSync three checks running.
+- **not answering** — VeSync could not give this purifier's status three checks running, so its readings are old.
 - **not listed** — the purifier is no longer on the VeSync account.
 - **login refused** — VeSync turned down the email address and password.
 
@@ -43,6 +44,8 @@ A Core 400S comes back switched off when its power returns: after being unplugge
 
 - **With a plug chosen** under **Plug it is on**, the plugin watches the plug's power reading, which arrives every 30 seconds. When it falls from running (3 W or more) to standby (about 1.7 W), the purifier has come back off, and about 10 seconds later the plugin switches it on. A minute after that it checks the plug again, and asks once more if the purifier is still in standby, three times in all. The plug losing power itself counts too. Either way the plugin tries first after 10 to 15 seconds, then every 10 seconds while the purifier rejoins Wi-Fi, which on a Core 400S is ready within half a minute.
 - **Without a plug**, it notices the purifier drop off VeSync and come back. That also happens when the Wi-Fi drops, so it only switches it on again if it was on before. VeSync can take minutes to notice, and misses a short unplug altogether, so a plug is much the better way.
+
+A switch-off timer set from Indigo is respected: when it ends, the purifier is left off. A timer set in the Levoit app is not known to the plugin, so with this ticked it may be switched back on.
 
 **To switch it off and keep it off**, switch it off from Indigo or the Dashboards Air page; the plugin remembers, even through a restart, until it is switched on from Indigo again. Switching it off with the button on the purifier, or in the Levoit app, looks the same as a power cut to the plugin, so it is switched back on. In sleep mode the purifier draws nearly as little as in standby, so the power reading is not used then.
 

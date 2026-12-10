@@ -7,6 +7,18 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 1.1.1 — 10 December 2026
+
+Faults found in a review of the code. None of this has yet been tried on a purifier.
+
+- If signing in to VeSync again failed, the library stopped fetching without saying so, and old readings went on showing as current. The plugin now treats that as VeSync being out of reach and signs in afresh.
+- A purifier whose status cannot be read keeps its other purifiers' updates going, is not written with old readings, and after three checks in a row shows "not answering".
+- A command VeSync accepts is no longer reported as failed because reading the status back failed. The Event Log says it was accepted and the status is not known.
+- Switching off from Indigo is remembered before the command is sent, so a lost reply cannot let the power restore switch it on again.
+- A switch-off timer set from Indigo is remembered, so **Switch on when power returns** does not switch the purifier back on when the timer ends. A timer set in the Levoit app is not known to the plugin.
+- While VeSync has refused the sign-in, or said it is being asked too often, no action, menu item or retry calls it until the wait is over. Changing the password ends the wait at once.
+- A command that has waited more than 60 seconds is dropped with a warning, and no more than five are sent at a time.
+
 ## 1.1.0 — 7 December 2026
 
 Each purifier now gets its own modes and fan speeds.

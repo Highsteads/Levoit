@@ -42,6 +42,9 @@
             <Field id="keptOff" type="textfield" hidden="true" defaultValue="">
                 <Label>Switched off from Indigo:</Label>
             </Field>
+            <Field id="timerEnds" type="textfield" hidden="true" defaultValue="">
+                <Label>Sleep timer ends:</Label>
+            </Field>
         </ConfigUI>
         <States>
             <State id="mode">

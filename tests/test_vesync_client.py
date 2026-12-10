@@ -115,11 +115,15 @@ class FakeManager:
         return self.login_result
 
     async def update(self):
+        await self.get_devices()
+
+    async def get_devices(self):
         self.updates += 1
         if self.update_delay:
             await asyncio.sleep(self.update_delay)
         if self.update_error:
             raise self.update_error
+        return True
 
     async def __aexit__(self, *exc):
         self.closed = True
@@ -252,6 +256,7 @@ def test_a_refused_command_is_reported_and_not_read_back(client):
     client.refresh()
     dev = manager().devices.air_purifiers[0]
     dev.answer = False
+    dev.updates = 0                              # the refresh above read it once
     with pytest.raises(vc.CommandRefused):
         client.send("cid1", "fanSpeed", 2)
     assert dev.updates == 0
@@ -402,3 +407,74 @@ def test_a_plain_value_error_is_still_a_bug(client):
     manager().update_error = ValueError("bug")
     with pytest.raises(ValueError):
         client.refresh()
+
+
+# ── 1.1.1: stale readings must never pass as current ──
+
+def test_a_lapsed_sign_in_is_an_outage_and_signs_in_afresh(client):
+    client.refresh()
+    manager().enabled = False                    # as pyvesync leaves it when signing in again fails
+    with pytest.raises(vc.Unavailable, match="lapsed"):
+        client.refresh()
+    assert client.manager is None
+    client.refresh()
+    assert len(FakeManager.instances) == 2
+
+
+def test_a_sign_in_that_lapses_during_the_refresh_is_caught_too(client):
+    client.refresh()
+    dev, m = manager().devices.air_purifiers[0], manager()
+
+    async def lapse():
+        m.enabled = False
+    dev.update = lapse
+    with pytest.raises(vc.Unavailable, match="lapsed"):
+        client.refresh()
+    assert client.manager is None
+
+
+def test_one_purifier_that_cannot_be_read_is_flagged_and_the_rest_are_read(client):
+    client.refresh()
+    bad, good = manager().devices.air_purifiers[0], FakeDevice("cid2", "Lounge")
+    manager().devices.air_purifiers.append(good)
+
+    async def broken():
+        raise VeSyncServerError("500")
+    bad.update = broken
+    assert len(client.refresh()) == 2
+    assert list(client.failed) == ["cid1"] and good.updates == 1
+
+
+def test_an_error_reply_pyvesync_swallows_is_flagged(client):
+    client.refresh()
+    dev = manager().devices.air_purifiers[0]
+    dev.last_response = SimpleNamespace(code=-11, message="request failed", device_online=True)
+    client.refresh()
+    assert client.failed == {"cid1": "request failed"}
+    dev.last_response = SimpleNamespace(code=-11, message="offline", device_online=False)
+    client.refresh()
+    assert client.failed == {}
+
+
+def test_a_rate_limit_on_one_purifier_is_the_account_s(client):
+    client.refresh()
+
+    async def limited():
+        raise VeSyncRateLimitError("slow")
+    manager().devices.air_purifiers[0].update = limited
+    with pytest.raises(vc.RateLimited):
+        client.refresh()
+
+
+def test_a_failed_read_back_does_not_fail_an_accepted_command(client):
+    client.refresh()
+
+    async def broken():
+        raise OSError("gone")
+    dev = manager().devices.air_purifiers[0]
+    dev.update = broken
+    assert client.send("cid1", "fanSpeed", 2) is dev
+    assert "gone" in client.unread and dev.calls == [("set_fan_speed", (2,), {})]
+    del dev.update
+    client.send("cid1", "fanSpeed", 3)
+    assert client.unread is None

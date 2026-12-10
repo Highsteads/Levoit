@@ -6,9 +6,11 @@
 #              with its air quality, PM2.5, fan, mode and filter, and actions
 #              for everything the VeSync app can set.
 # Author:      CliveS & Claude Opus 5.5
-# Date:        07-12-2026 23:30
-# Version:     1.1.0
+# Date:        10-12-2026
+# Version:     1.1.1
 #
+# v1.1.1 (10-12-2026, Claude Sonnet 5.5): stale readings no longer pass as current, the sleep
+#         timer outlasts the power restore, and a refused sign-in or rate limit stops every call.
 # v1.1.0 (07-12-2026, Claude Opus 5.5): each model's own modes, fan speeds and automatic settings,
 #         from pyvesync's map of the model (pet on the Vital 100S and 200S, turbo on the Everest Air),
 #         published as the device states supportedModes, supportedFanLevels and supportedAutoPreferences.
@@ -77,6 +79,9 @@ RESTORE_GIVE_UP_SECONDS = 600
 RESTORE_AFTER_STANDBY_SECONDS = 10   # it is already powered; give it a moment to rejoin Wi-Fi
 RESTORE_VERIFY_SECONDS = 60          # then look at its plug: still in standby means it did not take
 RESTORE_ATTEMPTS = 3
+COMMAND_MAX_AGE_SECONDS = 60         # a command that has waited longer is dropped, not sent late
+COMMANDS_PER_TICK = 5                # so a backlog cannot keep the worker from everything else
+TIMER_MARGIN_SECONDS = 60            # the purifier's own timer and ours need not agree to the second
 
 SECRETS_FILE = "IndigoSecrets.py"
 
@@ -102,11 +107,16 @@ class Plugin(indigo.PluginBase):
         self.restores = {}                 # dev.id -> {"next", "until", "why"}: switch it back on
         self.on_at_outage = {}             # dev.id -> was it on when it dropped off VeSync
         self.account = []                  # [(cid, name, model)] from the last refresh
+        self.read_failures = {}            # dev.id -> status reads failed in a row
         self.caps = {}                     # dev.id -> what its model can do (levoit_logic.capabilities)
         self.next_poll = 0.0
         self.failures = 0
         self.auth_failed = False
         self.rate_limited = False
+        self.blocked_until = 0.0           # no VeSync call before this, while refused or rate limited
+        self.blocked_creds = None          # the sign-in details that were refused
+        self.client_creds = None
+        self.wall = time.time              # for the sleep timer's end, kept across restarts
         self.missing_creds_logged = False
         self.not_installed_logged = False
         self.warned = set()                # one-off warnings already given
@@ -218,6 +228,7 @@ class Plugin(indigo.PluginBase):
                 self.missing_creds_logged = True
             return
         self.missing_creds_logged = False
+        self.client_creds = (user, password, country)
         self.client = vc.VeSyncClient(user, password, country)
         self.logger.debug(f"Using the VeSync account {L.redact_email(user)} ({country}).")
 
@@ -244,6 +255,7 @@ class Plugin(indigo.PluginBase):
         self.last_sent.pop(dev.id, None)
         self.restores.pop(dev.id, None)
         self.on_at_outage.pop(dev.id, None)
+        self.read_failures.pop(dev.id, None)
         self._unmap_plug(dev.id)
 
     def didDeviceCommPropertyChange(self, origDev, newDev):
@@ -299,6 +311,9 @@ class Plugin(indigo.PluginBase):
         switched it off from Indigo (or a page that goes through Indigo), which
         is remembered in its props so it survives a restart."""
         props = dev.pluginProps
+        end = self._timer_end(dev)
+        if end and self.wall() >= end - TIMER_MARGIN_SECONDS:
+            return False                   # its own sleep timer switched it off
         return (L.as_bool(props.get("restoreOn", True), True)
                 and not L.as_bool(props.get("keptOff", False), False))
 
@@ -310,16 +325,26 @@ class Plugin(indigo.PluginBase):
             return L.STANDBY_WATTS
 
     def _remember_power_choice(self, dev, on):
-        """Record an on/off chosen from Indigo, so 'keep it on' respects an off."""
+        """Record an on/off chosen from Indigo, so 'keep it on' respects an off.
+        Either choice also ends any sleep timer's say."""
+        self._save_props(dev, {"keptOff": "" if on else "true", "timerEnds": ""})
+
+    def _save_props(self, dev, wanted):
         props = dict(dev.ownerProps)
-        want = "" if on else "true"
-        if str(props.get("keptOff", "") or "") == want:
+        if all(str(props.get(k, "") or "") == v for k, v in wanted.items()):
             return
-        props["keptOff"] = want
+        props.update(wanted)
         try:
             dev.replacePluginPropsOnServer(props)
         except Exception as e:
-            self.logger.debug(f"{dev.name}: could not record the on/off choice ({e})")
+            self.logger.debug(f"{dev.name}: could not record {', '.join(wanted)} ({e})")
+
+    @staticmethod
+    def _timer_end(dev):
+        try:
+            return float(str(dev.pluginProps.get("timerEnds", "") or "0"))
+        except ValueError:
+            return 0.0
 
     def deviceUpdated(self, origDev, newDev):
         super().deviceUpdated(origDev, newDev)
@@ -437,10 +462,11 @@ class Plugin(indigo.PluginBase):
 
     def _tick(self, now):
         if self.rebuild:
-            self._rebuild_client()
+            # A saved Configure keeps a wait going unless the sign-in changed.
+            self._rebuild_client(keep_status=bool(self._blocked(now)))
         self._run_commands()
         self._run_restores()
-        if self.client is not None and now >= self.next_poll:
+        if self.client is not None and now >= self.next_poll and not self._blocked(now):
             self._poll(now)
 
     def _run_restores(self):
@@ -479,25 +505,30 @@ class Plugin(indigo.PluginBase):
                                         f"the purifier or from Indigo.")
                     continue
                 self.logger.info(f"{dev.name}: its plug still shows it in standby, so asking again.")
+            quick = now - job.get("since", now) < RESTORE_QUICK_FOR_SECONDS
+            retry = RESTORE_RETRY_SECONDS if quick else RESTORE_SLOW_RETRY_SECONDS
+            job["next"] = now + retry           # first, so nothing below can resend every tick
+            if self._blocked(now):
+                if job["next"] > job["until"]:
+                    self.restores.pop(dev_id, None)
+                    self.logger.warning(f"{dev.name}: could not switch it back on, because {self._blocked(now)}. "
+                                        f"Switch it on at the purifier or from Indigo.")
+                continue
             try:
                 device = self.client.send(cid, "power", True)
             except vc.VeSyncProblem as e:
-                quick = now - job.get("since", now) < RESTORE_QUICK_FOR_SECONDS
-                retry = RESTORE_RETRY_SECONDS if quick else RESTORE_SLOW_RETRY_SECONDS
+                self._note_refusal(now, e)
                 if now + retry > job["until"]:
                     self.restores.pop(dev_id, None)
                     self.logger.warning(f"{dev.name}: could not switch it back on ({e}). "
                                         f"Switch it on at the purifier or from Indigo.")
                 else:
-                    job["next"] = now + retry
                     self.logger.debug(f"{dev.name}: not ready to switch on yet ({e}); trying again shortly.")
                 continue
             job["sent"] = sent + 1
-            status = L.decode(device)
-            self.holds[dev_id] = L.add_holds(self.holds.get(dev_id), "power", True, status, now, HOLD_SECONDS)
             if not sent:
                 self.logger.info(f"{dev.name}: switched back on, because {job['why']}.")
-            self._apply(dev, status, quiet=True)
+            self._after_send(dev, "power", True, device, now)
             if self._plug_id_of(dev):
                 job["next"] = now + RESTORE_VERIFY_SECONDS
             else:
@@ -578,10 +609,27 @@ class Plugin(indigo.PluginBase):
                 self._mark_unreachable(dev, "not listed")
                 continue
             self.warned.discard(f"missing:{cid}")
+            why = getattr(self.client, "failed", {}).get(cid)
+            if why:
+                self._read_failed(dev, why)
+                continue
+            if self.read_failures.pop(dev.id, 0) >= OFFLINE_AFTER_FAILURES:
+                self.logger.info(f"{dev.name}: its status can be read again.")
             caps = vc.device_capabilities(device)
             if caps is not None:
                 self.caps[dev.id] = caps
             self._apply(dev, L.decode(device))
+
+    def _read_failed(self, dev, why):
+        """One purifier's status could not be read: its old readings are not
+        written again, and after a few in a row it is shown as not answering."""
+        count = self.read_failures[dev.id] = self.read_failures.get(dev.id, 0) + 1
+        self.logger.debug(f"{dev.name}: status not read ({count} in a row): {why}")
+        if count == OFFLINE_AFTER_FAILURES:
+            self.logger.warning(f"{dev.name}: VeSync cannot give its status ({why}), so its readings are "
+                                f"not current. Will keep trying.")
+        if count >= OFFLINE_AFTER_FAILURES:
+            self._mark_unreachable(dev, "not answering")
 
     def _poll_failed(self, now, e):
         if isinstance(e, vc.NotInstalled):
@@ -601,18 +649,20 @@ class Plugin(indigo.PluginBase):
                               f"and the account's country (it is {country} now).")
                 self.logger.error(
                     f"{e}. {advice} The plugin will try again in {AUTH_RETRY_SECONDS // 60} minutes; "
-                    f"Test Connection tries at once.")
+                    f"A changed password is tried at once.")
                 for dev in self._devices():
                     self._mark_unreachable(dev, "login refused")
             self.auth_failed = True
-            self.next_poll = now + AUTH_RETRY_SECONDS
+            self.next_poll = self.blocked_until = now + AUTH_RETRY_SECONDS
+            self.blocked_creds = self.client_creds
             return
         if isinstance(e, vc.RateLimited):
             if not self.rate_limited:
                 self.logger.warning(f"{e}, so the plugin will wait {RATE_LIMIT_SECONDS // 60} minutes before "
                                     f"asking again.")
             self.rate_limited = True
-            self.next_poll = now + RATE_LIMIT_SECONDS
+            self.next_poll = self.blocked_until = now + RATE_LIMIT_SECONDS
+            self.blocked_creds = self.client_creds
             return
         self.failures += 1
         self.logger.debug(f"Check failed ({self.failures} in a row): {e}")
@@ -621,6 +671,21 @@ class Plugin(indigo.PluginBase):
             for dev in self._devices():
                 self._mark_unreachable(dev, "offline")
         self.next_poll = now + min(MAX_BACKOFF_SECONDS, self.poll_interval * (2 ** min(self.failures - 1, 4)))
+
+    def _note_refusal(self, now, e):
+        """A refused sign-in or a rate limit from any call starts the same wait."""
+        if isinstance(e, (vc.AuthError, vc.RateLimited)):
+            self._poll_failed(now, e)
+
+    def _blocked(self, now):
+        """Why VeSync must not be called yet, or "". A changed sign-in ends the wait."""
+        if not (self.auth_failed or self.rate_limited) or now >= self.blocked_until:
+            return ""
+        if self._credentials() != self.blocked_creds:
+            return ""
+        minutes = max(1, int((self.blocked_until - now + 59) // 60))
+        what = "VeSync turned down the sign-in" if self.auth_failed else "VeSync says it is being asked too often"
+        return f"{what}, so nothing is sent for another {minutes} minute{'s' if minutes != 1 else ''}"
 
     # ------------------------------------------------------------------
     # Writing states
@@ -644,6 +709,10 @@ class Plugin(indigo.PluginBase):
                                 f"still does not show it {HOLD_SECONDS // 60} minutes later, so the device now "
                                 f"shows what VeSync reports. If the purifier itself shows the change, VeSync's "
                                 f"status is behind; otherwise try again.")
+        end = self._timer_end(dev)
+        if (end and self.wall() > end + HOLD_SECONDS         # past VeSync's lag
+                and facts.get("deviceOnline") and facts.get("onOffState")):
+            self._save_props(dev, {"timerEnds": ""})         # switched on again since
         before = self.facts.get(dev.id)
         self.facts[dev.id] = facts
         # The model's lists go out in the same write as the readings (only
@@ -709,7 +778,7 @@ class Plugin(indigo.PluginBase):
         except ValueError as e:
             self.logger.error(f"{dev.name}: {e}; nothing was sent.")
             return
-        self.commands.put((command, dev.id, value))
+        self.commands.put((command, dev.id, value, self.clock()))
 
     def _caps_for(self, dev_or_id):
         """What this purifier's model can do: from the device VeSync last
@@ -731,11 +800,17 @@ class Plugin(indigo.PluginBase):
         return vc.model_capabilities(model) if model else None
 
     def _run_commands(self):
-        while True:
+        for _ in range(COMMANDS_PER_TICK):
             try:
-                command, dev_id, value = self.commands.get_nowait()
+                command, dev_id, value, queued = self.commands.get_nowait()
             except queue.Empty:
                 break
+            if self.clock() - queued > COMMAND_MAX_AGE_SECONDS:
+                dev = indigo.devices[dev_id] if dev_id in indigo.devices else None
+                what = L.command_request(command, value) if dev else "run a menu item"
+                self.logger.warning(f"{dev.name if dev else 'Levoit'}: did not {what}, because the request "
+                                    f"waited more than {COMMAND_MAX_AGE_SECONDS} seconds. Ask again if wanted.")
+                continue
             if command == "testConnection":
                 self._test_connection()
                 continue
@@ -765,20 +840,39 @@ class Plugin(indigo.PluginBase):
         if not cid:
             self.logger.error(f"{dev.name}: this device is not linked to a purifier yet.")
             return
+        # Saved before sending: an "off" must be remembered even if the reply is lost.
+        if command == "power":
+            self._remember_power_choice(dev, value)
+        blocked = self._blocked(now)
+        if blocked:
+            self.logger.error(f"{dev.name}: could not {L.command_request(command, value)}, because {blocked}.")
+            return
         try:
             device = self.client.send(cid, command, value)
         except vc.VeSyncProblem as e:
             self.logger.error(f"{dev.name}: could not {L.command_request(command, value)}, because {e}.")
+            self._note_refusal(now, e)
             return
         self.last_sent[dev.id] = (command, value, now)
-        if command == "power":
-            self._remember_power_choice(dev, value)
-        status = L.decode(device)
-        # VeSync's status lags a command by minutes; hold what was asked for
-        # until it catches up, so the read-back cannot undo it.
-        self.holds[dev.id] = L.add_holds(self.holds.get(dev.id), command, value, status,
-                                         self.clock(), HOLD_SECONDS)
+        if command == "timer":
+            self._save_props(dev, {"timerEnds": str(int(self.wall() + value * 60)) if value else ""})
         self.logger.info(f"{dev.name}: {words}.")
+        self._after_send(dev, command, value, device, self.clock())
+
+    def _after_send(self, dev, command, value, device, now):
+        """Show an accepted command. VeSync's status lags a command by minutes,
+        so what was asked for is held until it catches up and the read-back
+        cannot undo it."""
+        unread = getattr(self.client, "unread", None)
+        if unread:
+            self.logger.info(f"{dev.name}: VeSync accepted that, but the status could not be read back "
+                             f"({unread}), so it is not known yet.")
+            status = self.facts.get(dev.id)       # the last status really read
+            if status is None:
+                return
+        else:
+            status = L.decode(device)
+        self.holds[dev.id] = L.add_holds(self.holds.get(dev.id), command, value, status, now, HOLD_SECONDS)
         self._apply(dev, status, quiet=True)
 
     # ------------------------------------------------------------------
@@ -805,7 +899,8 @@ class Plugin(indigo.PluginBase):
 
     def _request_status(self, dev):
         self.next_poll = 0.0
-        self.logger.info(f"{dev.name}: asking VeSync for its status.")
+        blocked = self._blocked(self.clock())
+        self.logger.info(f"{dev.name}: {blocked}." if blocked else f"{dev.name}: asking VeSync for its status.")
 
     def actionSetFanSpeed(self, pluginAction, dev):
         self._queue(dev, "fanSpeed", pluginAction.props.get("speed"))
@@ -899,20 +994,25 @@ class Plugin(indigo.PluginBase):
         if log_startup_banner:
             log_startup_banner(self.pluginId, self.pluginDisplayName, self.pluginVersion)
         self.logger.info("Testing the VeSync connection; the result follows in a few seconds.")
-        self.commands.put(("testConnection", None, None))
+        self.commands.put(("testConnection", None, None, self.clock()))
 
     def listAccountDevices(self, valuesDict=None, typeId=None):
-        self.commands.put(("listAccount", None, None))
+        self.commands.put(("listAccount", None, None, self.clock()))
 
     def refreshAll(self, valuesDict=None, typeId=None):
         self.next_poll = 0.0
-        self.logger.info("Asking VeSync for every purifier's status now.")
+        blocked = self._blocked(self.clock())
+        self.logger.info(f"{blocked}." if blocked else "Asking VeSync for every purifier's status now.")
 
     def _test_connection(self):
         """Worker thread: sign in and list, saying exactly what happened."""
         user, password, country = self._credentials()
         if not user or not password:
             self.logger.error("Connection test FAILED - no VeSync username or password.")
+            return
+        blocked = self._blocked(self.clock())
+        if blocked:
+            self.logger.error(f"Connection test not run: {blocked}. A changed password is tried at once.")
             return
         # Always sign in afresh with what IndigoSecrets.py and Configure say
         # NOW, so a corrected password is tested without a restart.
@@ -922,6 +1022,7 @@ class Plugin(indigo.PluginBase):
             purifiers = self.client.refresh()
         except vc.VeSyncProblem as e:
             self.logger.error(f"Connection test FAILED for {L.redact_email(user)} ({country}) - {e}.")
+            self._note_refusal(self.clock(), e)
             return
         count = len(purifiers)
         self.logger.info(f"Connection test PASSED - signed in as {L.redact_email(user)} ({country}); "
@@ -934,9 +1035,14 @@ class Plugin(indigo.PluginBase):
         if self.client is None:
             self.logger.error("No VeSync sign-in details, so the account cannot be listed.")
             return
+        blocked = self._blocked(self.clock())
+        if blocked:
+            self.logger.error(f"Could not list the VeSync account: {blocked}.")
+            return
         try:
             purifiers = self.client.refresh()
         except vc.VeSyncProblem as e:
+            self._note_refusal(self.clock(), e)
             self.logger.error(f"Could not list the VeSync account: {e}.")
             return
         if not purifiers:

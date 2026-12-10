@@ -2,7 +2,7 @@
 
 **Watch and control Levoit air purifiers from Indigo, through your VeSync account.**
 
-**Version:** 1.1.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2025.2 or later and a VeSync account
+**Version:** 1.1.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2025.2 or later and a VeSync account
 
 **[Read the full guide](https://highsteads.github.io/Levoit/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -53,11 +53,11 @@ The [full guide](https://highsteads.github.io/Levoit/) goes through each step, e
 
 ## What's new
 
+**v1.1.1** — Faults found in a review. A purifier VeSync will not give a status for, or a sign-in that has lapsed, no longer shows old readings as current. A command VeSync accepts is not called a failure when the read-back fails. Switch on when power returns no longer undoes the switch-off timer. While VeSync has refused the sign-in or asked the plugin to slow down, nothing at all is sent to it until the wait is over or the password changes. A command that has waited more than a minute is dropped.
+
 **v1.1.0** — Each purifier now gets its own modes and fan speeds. Before, the plugin refused every mode but automatic, manual and sleep before it asked the purifier, so pet mode on a Vital 100S or 200S and turbo on an Everest Air could never be set, and every purifier was offered four speeds. The Set Fan Speed, Set Mode and Set Automatic Mode Setting menus now list what the chosen purifier has, taken from pyvesync's description of its model, and anything else is refused with the reason. Three new device states, supportedModes, supportedFanLevels and supportedAutoPreferences, list the same choices for other plugins, such as Dashboards' Air page. A Core 400S is offered exactly what it was before, and gains the three new states.
 
 **v1.0.1** — A reply from VeSync that cannot be read is now treated like any other moment when VeSync is out of reach. On 24 October VeSync answered once with an empty device list, and the Event Log showed a red error with a full traceback. Now the plugin simply tries again, and warns only if VeSync stays unreadable, as it does when VeSync cannot be reached.
-
-**v1.0.0** — First release.
 
 Every version is listed in the [version history](https://highsteads.github.io/Levoit/changelog.html).
 

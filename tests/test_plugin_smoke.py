@@ -439,7 +439,7 @@ def test_pet_mode_is_refused_in_words_by_the_house_core_400s(env):
 def test_before_any_check_any_mode_pyvesync_knows_is_passed_to_the_worker(env):
     # The worker's client checks against the device itself before sending.
     env.p.actionSetMode(types.SimpleNamespace(props={"mode": "turbo"}), env.dev)
-    assert env.p.commands.get_nowait() == ("mode", env.dev.id, "turbo")
+    assert env.p.commands.get_nowait()[:3] == ("mode", env.dev.id, "turbo")
 
 
 def test_menus_offer_the_house_core_400s_its_own_lists(env):
@@ -1121,3 +1121,182 @@ def test_a_power_reading_that_stays_up_does_nothing(env):
 def test_standby_threshold_is_checked(env, watts, ok):
     result = env.p.validateDeviceConfigUi({"cid": "vsaqTESTCID0001", "standbyWatts": watts}, "levoitPurifier", 101)
     assert result[0] is ok
+
+
+# ── 1.1.1 ──
+
+def test_a_purifier_that_cannot_be_read_is_not_written_then_marked(env):
+    client = tick(env)
+    client.failed = {"vsaqTESTCID0001": "VeSync error"}
+    client.list[0].state.pm25 = 99
+    for now in (5000.0, 9000.0):
+        env.p._tick(now)
+    assert env.dev.states["pm25"] == 4 and env.dev.errorState == ""
+    env.p._tick(13000.0)
+    assert env.dev.errorState == "not answering" and env.dev.states["deviceOnline"] is False
+    assert sum("cannot give its status" in m for m in messages(env, "WARNING")) == 1
+    client.failed = {}
+    env.p._tick(17000.0)
+    assert env.dev.errorState == "" and env.dev.states["pm25"] == 99
+
+
+def test_an_off_is_remembered_before_it_is_sent(env):
+    import vesync_client as vc
+    client = tick(env)
+    seen = []
+
+    def send(cid, command, value):
+        seen.append(env.dev.pluginProps.get("keptOff"))
+        raise vc.Unavailable("lost")
+    client.send = send
+    env.p.actionControlDevice(types.SimpleNamespace(deviceAction=2), env.dev)
+    env.p._tick(1001.0)
+    assert seen == ["true"] and env.dev.pluginProps["keptOff"] == "true"
+
+
+def test_an_accepted_command_with_no_read_back_is_not_a_failure(env):
+    client = tick(env)
+    client.unread = "timed out"
+    client.list[0].state.pm25 = 99                             # whatever the unread object holds
+    env.p.actionSetFanSpeed(types.SimpleNamespace(props={"speed": "4"}), env.dev)
+    env.p._tick(1001.0)
+    assert env.dev.states["fanLevel"] == 4                     # held over the last real reading
+    assert env.dev.states["pm25"] == 4
+    assert not messages(env, "ERROR")
+    assert any("could not be read back" in m for m in messages(env, "INFO"))
+
+
+def timed(env, minutes="30"):
+    client, clock = with_plug(env)
+    env.p.wall = Clock(1_000_000.0)
+    env.p.actionSetSleepTimer(types.SimpleNamespace(props={"minutes": minutes}), env.dev)
+    env.p._tick(clock.t)
+    return client, clock
+
+
+def test_the_sleep_timer_is_not_undone_by_the_power_restore(env):
+    timed(env)
+    assert env.dev.pluginProps["timerEnds"] == str(1_000_000 + 1800)
+    standby_drop(env)                                           # before the end: a real power loss
+    assert env.dev.id in env.p.restores
+    env.p.restores.clear()
+    env.p.wall.t += 1800
+    standby_drop(env)
+    power_returns(env)
+    assert not env.p.restores
+
+
+def test_a_restore_waiting_when_the_timer_ends_is_dropped(env):
+    client, clock = timed(env)
+    standby_drop(env)
+    env.p.wall.t += 1800
+    clock.t += 60
+    env.p._tick(clock.t)
+    assert not env.p.restores and ("vsaqTESTCID0001", "power", True) not in client.sent
+
+
+@pytest.mark.parametrize("how", ["cleared", "switched on", "seen running"])
+def test_the_timer_end_is_forgotten(env, how):
+    client, clock = timed(env)
+    if how == "cleared":
+        env.p.actionSetSleepTimer(types.SimpleNamespace(props={"minutes": "0"}), env.dev)
+    elif how == "switched on":
+        env.p.actionControlDevice(types.SimpleNamespace(deviceAction=1), env.dev)
+    else:
+        env.p.wall.t += 1800 + env.mod.HOLD_SECONDS + 1
+        env.p.next_poll = 0.0
+    clock.t += 10
+    env.p._tick(clock.t)
+    assert env.dev.pluginProps["timerEnds"] == ""
+
+
+def refused(env, error="AuthError"):
+    import vesync_client as vc
+    clock = Clock()
+    env.p.clock = clock
+    client = tick(env, clock.t)
+    client.fail = getattr(vc, error)("no")
+    clock.t += 100
+    env.p._tick(clock.t)
+    client.fail = None
+    return client, clock
+
+
+@pytest.mark.parametrize("error", ["AuthError", "RateLimited"])
+def test_nothing_calls_vesync_during_the_wait(env, error):
+    client, clock = refused(env, error)
+    reads, made = client.refreshes, len(FakeClient.made)
+    env.p.refreshAll()
+    env.p.actionControlDevice(types.SimpleNamespace(deviceAction=11), env.dev)
+    env.p.actionControlDevice(types.SimpleNamespace(deviceAction=2), env.dev)
+    env.p.testConnection()
+    env.p.listAccountDevices()
+    env.p._schedule_restore(env.dev, "test", first_try=0)
+    env.p.closedPrefsConfigUi({"logLevel": "INFO"}, False)
+    clock.t += 1
+    env.p._tick(clock.t)
+    assert (client.sent, client.refreshes, len(FakeClient.made)) == ([], reads, made + 1)   # rebuilt, unused
+    assert FakeClient.made[-1].refreshes == 0 and not FakeClient.made[-1].sent
+    clock.t += env.mod.AUTH_RETRY_SECONDS
+    env.p._tick(clock.t)
+    assert FakeClient.made[-1].refreshes == 1
+
+
+def test_a_changed_password_in_configure_ends_the_wait(env):
+    (env.tmp / "IndigoSecrets.py").write_text("", encoding="utf-8")
+    env.p.pluginPrefs.update({"username": EMAIL, "password": PASSWORD})
+    client, clock = refused(env)
+    env.p.pluginPrefs["password"] = "new-one"
+    env.p.closedPrefsConfigUi(env.p.pluginPrefs, False)
+    clock.t += 1
+    env.p._tick(clock.t)
+    assert FakeClient.made[-1].args[1] == "new-one" and FakeClient.made[-1].refreshes == 1
+
+
+def test_a_refused_command_starts_the_wait(env):
+    import vesync_client as vc
+    clock = Clock()
+    env.p.clock = clock
+    client = tick(env, clock.t)
+    client.fail = vc.RateLimited("too often")
+    env.p.actionSetFanSpeed(types.SimpleNamespace(props={"speed": "4"}), env.dev)
+    env.p._tick(clock.t)
+    assert env.p.blocked_until == clock.t + env.mod.RATE_LIMIT_SECONDS
+
+
+def test_a_command_that_waited_too_long_is_dropped(env):
+    clock = Clock()
+    env.p.clock = clock
+    client = tick(env, clock.t)
+    env.p.actionSetFanSpeed(types.SimpleNamespace(props={"speed": "4"}), env.dev)
+    clock.t += env.mod.COMMAND_MAX_AGE_SECONDS + 1
+    env.p._tick(clock.t)
+    assert client.sent == [] and any("waited more than" in m for m in messages(env, "WARNING"))
+
+
+def test_commands_per_tick_are_capped(env):
+    client = tick(env)
+    for n in range(env.mod.COMMANDS_PER_TICK + 2):
+        env.p.actionSetSleepTimer(types.SimpleNamespace(props={"minutes": str(n + 1)}), env.dev)
+    env.p._tick(1001.0)
+    assert len(client.sent) == env.mod.COMMANDS_PER_TICK
+    env.p._tick(1002.0)
+    assert len(client.sent) == env.mod.COMMANDS_PER_TICK + 2
+
+
+def test_a_restore_that_blows_up_is_not_resent_every_tick(env):
+    client, clock = with_plug(env)
+    client.fail = RuntimeError("surprise")
+    power_returns(env)
+    clock.t += env.mod.RESTORE_FIRST_TRY_SECONDS + 1
+    with pytest.raises(RuntimeError):
+        env.p._tick(clock.t)
+    env.p._tick(clock.t + 1)
+    assert len(client.sent) == 1
+
+
+def test_a_restore_waits_out_the_refusal(env):
+    client, clock = refused(env, "RateLimited")
+    env.p._schedule_restore(env.dev, "test", first_try=0)
+    env.p._tick(clock.t)
+    assert client.sent == [] and env.dev.id in env.p.restores

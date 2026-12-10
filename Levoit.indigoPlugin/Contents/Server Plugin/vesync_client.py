@@ -6,8 +6,8 @@
 #              ONE event loop and runs every call to completion on it, from the
 #              plugin's worker thread only. Nothing else may call it.
 # Author:      CliveS & Claude Opus 5.5
-# Date:        07-12-2026 23:30
-# Version:     1.1.0
+# Date:        10-12-2026
+# Version:     1.1.1
 #
 # Checked against pyvesync 3.4.2 as installed (24-10-2026), not from memory:
 # VeSync(username, password, country_code=...); await login() -> bool, raising
@@ -79,6 +79,18 @@ def _translate(exc):
     return None
 
 
+def _bad_reply(device):
+    """Why pyvesync's last reply for this device was an error, or None. pyvesync
+    does not raise for these: it records them and leaves the old readings. A
+    reply saying the device is offline is not one - that shows in its state."""
+    last = getattr(device, "last_response", None)
+    if last is None or getattr(last, "device_online", None) is False:
+        return None
+    if getattr(last, "code", 0) in (0, None):
+        return None
+    return str(getattr(last, "message", "") or f"VeSync error {last.code}")
+
+
 def model_entry(device_type):
     """pyvesync's PurifierMap for a VeSync device type ('Core400S',
     'LAP-V102S-WEU'), or None when pyvesync is missing or does not know it.
@@ -135,6 +147,8 @@ class VeSyncClient:
         self.factory = manager_factory or _default_factory
         self.loop = None
         self.manager = None
+        self.failed = {}        # cid -> why its status could not be read at the last refresh
+        self.unread = None      # why the read-back after the last command failed, or None
 
     # ── running coroutines ──
 
@@ -161,14 +175,53 @@ class VeSyncClient:
             self.manager = manager
         return self.manager
 
+    async def _drop_manager(self):
+        manager, self.manager = self.manager, None
+        if manager is not None:
+            try:
+                await manager.__aexit__(None, None, None)
+            except Exception:
+                pass
+
+    async def _check_signed_in(self, manager):
+        """pyvesync clears manager.enabled when signing in again fails, and its
+        update() then does nothing without raising: stale readings would pass
+        as current ones."""
+        if not getattr(manager, "enabled", True):
+            await self._drop_manager()
+            raise Unavailable("the VeSync sign-in has lapsed; signing in afresh next time")
+
+    async def _update_all(self, manager):
+        """What manager.update() does, but each purifier's failure is kept:
+        pyvesync's own update_all_devices swallows them."""
+        if await manager.get_devices() is False:
+            await self._drop_manager()
+            raise Unavailable("VeSync did not give the device list")
+        devices = list(manager.devices.air_purifiers)
+        results = await asyncio.gather(*(d.update() for d in devices), return_exceptions=True)
+        failed = {}
+        for device, result in zip(devices, results):
+            if isinstance(result, BaseException):
+                ours = _translate(result) if isinstance(result, Exception) else None
+                if isinstance(ours, (AuthError, RateLimited)) or "VeSyncTokenError" in _class_names(result):
+                    raise result                    # the account's trouble, not this purifier's
+                failed[device.cid] = str(ours) if ours else type(result).__name__
+            else:
+                why = _bad_reply(device)
+                if why:
+                    failed[device.cid] = why
+        await self._check_signed_in(manager)
+        return devices, failed
+
     # ── what the plugin calls ──
 
     def refresh(self):
         """Sign in if needed, fetch every device, return the air purifiers."""
         async def go():
             manager = await self._signed_in()
-            await manager.update()
-            return list(manager.devices.air_purifiers)
+            await self._check_signed_in(manager)
+            devices, self.failed = await self._update_all(manager)
+            return devices
         return self._run(go)
 
     def purifiers(self):
@@ -182,21 +235,38 @@ class VeSyncClient:
 
     def send(self, cid, command, value):
         """Carry out one command on the purifier with this cid, then read it
-        back. Returns the refreshed pyvesync device; raises VeSyncProblem."""
+        back. Returns the pyvesync device; raises VeSyncProblem if the command
+        was not accepted. If it was accepted but the read-back failed,
+        self.unread says why and the device's state is not to be trusted."""
+        self.unread = None
         async def go():
             manager = await self._signed_in()
             device = next((d for d in manager.devices.air_purifiers if d.cid == cid), None)
             if device is None:
                 await manager.update()
+                await self._check_signed_in(manager)
                 device = next((d for d in manager.devices.air_purifiers if d.cid == cid), None)
             if device is None:
                 raise NotFound("VeSync does not list that purifier on this account any more")
             ok = await self._apply(device, command, value)
             if not ok:
                 raise CommandRefused("VeSync did not accept the command")
-            await device.update()
             return device
-        return self._run(go)
+
+        async def read_back(device):
+            await device.update()
+            if self.manager is not None:
+                await self._check_signed_in(self.manager)
+
+        device = self._run(go)
+        # A call of its own: from here on the command HAS been accepted, so
+        # nothing that goes wrong may be reported as the command failing.
+        try:
+            self._run(lambda: read_back(device))
+            self.unread = _bad_reply(device)
+        except Exception as exc:
+            self.unread = str(exc) or type(exc).__name__
+        return device
 
     async def _apply(self, device, command, value):
         state = device.state

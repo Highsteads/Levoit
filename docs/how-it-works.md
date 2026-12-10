@@ -18,8 +18,8 @@ Every minute (or whatever **Check every** says) the worker asks VeSync for the l
 ## When VeSync cannot be reached
 
 - One failed check is ignored. After three in a row the plugin marks every purifier offline, says so once in the Event Log, and keeps trying, waiting longer each time, up to 15 minutes.
-- If VeSync turns down the email and password, the plugin says so once and waits half an hour before trying again, so a wrong password cannot get the account locked. Saving **Configure** tries again at once.
-- If VeSync says the account is asking too often, the plugin waits five minutes.
+- If VeSync turns down the email and password, the plugin says so once and waits half an hour before trying again, so a wrong password cannot get the account locked. Changing the password tries again at once. Until then nothing is sent to VeSync, whether by an action, a menu item or a retry.
+- If VeSync says the account is asking too often, the plugin sends nothing for five minutes.
 
 ## Commands
 
